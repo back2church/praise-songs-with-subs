@@ -1,11 +1,18 @@
 # Praise Songs with Subs
 
-A small web app that turns a song (audio or video file) plus its lyrics into a
-distraction-free sing-along worship video: calm moving background, one line at a
-time, and the lyrics appear **1–2 seconds ahead** of the singing so the
-congregation can sing along.
+A web app for worship, in two modes:
 
-Everything runs in the browser. The song never leaves the device.
+- **Lyric video** – turns a song (audio/video file or YouTube video) plus its lyrics
+  into a distraction-free sing-along video: calm moving background, one line at a
+  time, and the next line appears **1–2 seconds ahead** so everyone can sing along.
+- **Live slides** – shows lyrics on the projector during the service, like
+  ProPresenter: the operator clicks (or uses a clicker) from slide to slide and
+  sees the current and the next slide.
+
+Everything runs in the browser; songs and settings stay on the device. It works
+offline once opened and can be installed as an app (Mac, Windows, Linux).
+
+Live at **https://back2church.github.io/praise-songs-with-subs/**
 
 ## How it works
 
@@ -95,6 +102,107 @@ A line followed by more than 15 s without lyrics leaves by itself after a few
 seconds. For exact control add a **Break** (empty cue) where the line should
 disappear.
 
+## Live slides
+
+1. Click **Live slides** at the top.
+2. Paste or pick a song (**Songs** → library). Slides are made from the sections
+   (Verse, Chorus …) in sung order, with the translation under each line.
+   *Lines per slide* is under Look.
+3. **Service**: add the songs in order (*+ Add the song in the editor* or from the
+   library). Arrows reorder, × removes.
+4. **Open screen window** and put it on the projector (Chrome/Edge place it on the
+   second screen by themselves after asking once). Double-click it or press **F**
+   for full screen.
+5. Click a slide to show it. Keys: **→ / Space / PageDown** next, **← / PageUp**
+   back, **C** clear text (background stays), **B** or **.** black, **Home** first
+   slide. Presentation clickers work, also when pressed on the screen window.
+   At the end of a song **Next** continues with the next song of the service.
+
+The operator view shows *On screen now* (red) and *Next*. *Show next line small at
+the bottom* (Look) also gives the congregation a hint of the next line.
+
+## Song library
+
+Songs (lyrics, translation, timing) are saved in this browser and saved again
+automatically while you edit. **Export** writes the whole library to a `.json`
+file – use it as a backup or to move songs to the church computer (**Import**).
+
+## YouTube
+
+Paste a YouTube link under **Song** → *Load*. The video plays under the lyrics and
+the app searches the lyrics automatically (see below). Time or fix lines with *Tap
+along*, ⏱ or *Shift all*; present with *Present fullscreen*.
+
+Limits (by YouTube's design and terms): the browser cannot listen to a YouTube
+video, so *Auto-sync* is off, and a video file cannot be exported. Subtitles
+(`.srt`) can be saved. Some owners do not allow their videos to be embedded.
+
+## Find lyrics online
+
+*Find lyrics online* (under the lyrics) searches [LRCLIB](https://lrclib.net), a
+free lyrics database where many songs come with timing. Results are ranked by
+title, artist and length; with a YouTube video an exact match (timed, same length)
+is applied automatically when the editor is empty. If the video has a longer intro
+than the recording, use *Shift all*. Check the text, and your church licence (e.g.
+CCLI) still applies.
+
+## Use your own AI server
+
+Translation and auto-sync work in the browser without any setup. For better
+translations you can use your own AI, for example [Ollama](https://ollama.com) or
+[LM Studio](https://lmstudio.ai) on a Mac mini at home – also from church.
+
+**1. On the Mac mini (Ollama)**
+
+```sh
+ollama pull llama3.1:8b          # or any instruction model that fits the Mac's memory
+launchctl setenv OLLAMA_ORIGINS "https://back2church.github.io"
+launchctl setenv OLLAMA_HOST "0.0.0.0:11434"
+```
+
+Then quit and reopen the Ollama app (repeat the two `launchctl` lines after a
+restart of the Mac). `OLLAMA_ORIGINS` lets this website talk to Ollama;
+`OLLAMA_HOST` lets other devices reach it – note that this includes every device
+in the home network, as Ollama itself has no password.
+
+*LM Studio instead:* load a model, open the Developer tab, start the server and
+switch on *Enable CORS* and *Serve on local network* (port 1234).
+
+**2. Reach it securely from church: [Tailscale](https://tailscale.com)**
+
+Install Tailscale on the Mac mini and on the church computer (same account), then
+on the Mac mini:
+
+```sh
+tailscale serve --bg 11434      # LM Studio: 1234
+```
+
+It prints an address like `https://mac-mini.your-tailnet.ts.net`. Only devices in
+your Tailscale network can open it, and it is https – which the browser requires,
+because this page is https (plain `http://` addresses are blocked, except
+`localhost` on the Mac mini itself).
+
+**3. In the app:** *AI (optional)* → *Translation: Own AI server*, paste the
+address, **Test connection**, pick the model. The *Translation style* text tells
+the AI how to translate (reverent, singable, capitalised names and pronouns of God
+– edit as you like).
+
+Auto-sync can also use a speech server with the OpenAI-compatible
+`/v1/audio/transcriptions` API and word timestamps (e.g.
+[Speaches](https://github.com/speaches-ai/speaches)); Ollama and LM Studio do not
+offer speech recognition.
+
+## Install as an app (Mac and others)
+
+- **Safari on Mac** (macOS Sonoma or later): open the page → *File* → *Add to Dock*.
+- **Chrome / Edge**: click **Install as app** in the app (or the install icon in the
+  address bar).
+
+The app then opens in its own window, has its own icon and works without internet
+after the first visit (the AI models need internet the first time they are used).
+For live slides, Chrome or Edge is best: they can place the screen window on the
+projector by themselves.
+
 ## Run it
 
 Needs [Node.js](https://nodejs.org) or Python installed, and a current Chrome or Edge
@@ -122,6 +230,12 @@ GitHub Pages (`https://<owner>.github.io/praise-songs-with-subs/`). If the first
 | --- | --- |
 | `js/lyrics.js` | Cue model, LRC/SRT/VTT/plain parsing, export, lyrics-to-speech alignment |
 | `js/backgrounds.js` | Procedural animated backgrounds (pure functions of time) |
+| `js/slides.js` | Slides from sections, LRCLIB ranking, YouTube title cleaning |
+| `js/live.js`, `js/slideview.js`, `output.html` | Live operator view and projector window (BroadcastChannel) |
+| `js/library.js` | Song library and service order (localStorage) |
+| `js/youtube.js` | YouTube player wrapped like a media element |
+| `js/aiserver.js` | Own AI server (OpenAI-compatible API) |
+| `sw.js`, `manifest.webmanifest` | Offline cache and app install |
 | `js/wrap.js` | Balanced, phrase-aware line breaking |
 | `js/renderer.js` | Draws one frame: background + lyrics shown `lead` seconds early |
 | `js/transcribe-worker.js` | Whisper (transformers.js) in a web worker |

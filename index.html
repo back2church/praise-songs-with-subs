@@ -4,6 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Praise Songs with Subs</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#11141a">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="Praise Songs">
   <link rel="stylesheet" href="css/fonts.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -12,6 +17,7 @@
     <header>
       <h1>Praise Songs with Subs</h1>
       <p class="muted">Sing-along worship videos and live slides. Everything stays on this device.</p>
+      <button id="installApp" class="install" hidden>Install as app</button>
       <div class="tabs" role="tablist">
         <button role="tab" data-mode="video" id="tabVideo">Lyric video</button>
         <button role="tab" data-mode="live" id="tabLive">Live slides</button>

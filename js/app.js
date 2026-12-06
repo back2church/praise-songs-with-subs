@@ -1051,6 +1051,19 @@ renderSongSelect();
 setMode(savedMode === 'live' ? 'live' : 'video');
 for (const id of ['linesPerSlide', 'nextOnScreen']) $(id).addEventListener('input', () => live.songChanged());
 
+// ---------- Installable app (works offline once opened) ----------
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+let installPrompt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; $('installApp').hidden = false; });
+$('installApp').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => {});
+  installPrompt = null;
+  $('installApp').hidden = true;
+});
+
 // Fonts used only on the canvas are not fetched by the browser on their own: load the chosen one.
 function loadFont() {
   const family = $('font').value.split(',')[0].trim();

@@ -335,3 +335,18 @@ test('AI server helpers', () => {
   assert.deepEqual(wordsFromTranscription({ segments: [{ start: 0, end: 2, text: 'a b' }] }).map((w) => [w.text, w.start, w.end]), [['a', 0, 1], ['b', 1, 2]]);
   assert.equal(wavBlob(new Float32Array(16000)).size, 44 + 32000);
 });
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+test('the offline cache lists every app file, and Pages publishes them', () => {
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  const wanted = ['index.html', 'output.html', 'manifest.webmanifest'];
+  for (const dir of ['css', 'js', 'fonts', 'icons']) {
+    for (const f of fs.readdirSync(path.join(root, dir))) if (/\.(css|js|woff2|png|svg)$/.test(f)) wanted.push(`${dir}/${f}`);
+  }
+  for (const f of wanted) assert.ok(sw.includes(`"${f}"`), `sw.js is missing ${f}`);
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/pages.yml'), 'utf8');
+  for (const f of ['index.html', 'output.html', 'manifest.webmanifest', 'sw.js', 'css', 'js', 'fonts', 'icons']) assert.match(wf, new RegExp(`\\b${f.replace('.', '\\.')}\\b`));
+});
