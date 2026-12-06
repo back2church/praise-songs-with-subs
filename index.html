@@ -11,12 +11,36 @@
   <aside id="panel">
     <header>
       <h1>Praise Songs with Subs</h1>
-      <p class="muted">Sing-along worship videos. Everything stays on this device.</p>
+      <p class="muted">Sing-along worship videos and live slides. Everything stays on this device.</p>
+      <div class="tabs" role="tablist">
+        <button role="tab" data-mode="video" id="tabVideo">Lyric video</button>
+        <button role="tab" data-mode="live" id="tabLive">Live slides</button>
+      </div>
     </header>
 
     <section>
+      <h2>Songs</h2>
+      <div class="row">
+        <select id="songSelect" aria-label="Song library"><option value="">New song (not saved yet)</option></select>
+      </div>
+      <div class="row">
+        <button id="songSave">Save to library</button>
+        <button id="songNew">New</button>
+        <button id="songDelete" disabled>Delete</button>
+      </div>
+      <p id="songInfo" class="muted">Saved songs keep lyrics, translation and timing. Changes are saved automatically.</p>
+      <details>
+        <summary>Back up or share the library</summary>
+        <div class="row">
+          <button id="libExport">Export (.json)</button>
+          <label class="btn">Import<input type="file" id="libImport" accept=".json,application/json" hidden></label>
+        </div>
+      </details>
+    </section>
+
+    <section>
       <h2><span>1</span> Song</h2>
-      <label class="file">
+      <label class="file video-only">
         <input type="file" id="mediaFile" accept="audio/*,video/*">
         <span id="mediaName">Choose audio or video file…</span>
       </label>
@@ -50,7 +74,7 @@
       </details>
     </section>
 
-    <section>
+    <section class="video-only">
       <h2><span>3</span> Timing</h2>
       <div class="row">
         <button id="tapSync" disabled>Tap along</button>
@@ -112,7 +136,19 @@
         <button id="templateSave" class="narrow">Save as…</button>
         <button id="templateDelete" class="narrow" disabled>Delete</button>
       </div>
-      <label class="slider">Next line appears ahead by <b id="leadValue">1.5 s</b>
+      <div class="grid live-only">
+        <label>Lines per slide
+          <select id="linesPerSlide">
+            <option value="1">1</option>
+            <option value="2" selected>2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="6">6</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="nextOnScreen"> Show next line small at the bottom</label>
+      </div>
+      <label class="slider video-only">Next line appears ahead by <b id="leadValue">1.5 s</b>
         <input type="range" id="lead" min="0" max="3" step="0.1" value="1.5">
       </label>
       <div class="grid">
@@ -180,15 +216,15 @@
       <label class="slider">Darken background
         <input type="range" id="dim" min="0" max="0.7" step="0.05" value="0.2">
       </label>
-      <label class="check"><input type="checkbox" id="singCue" checked> After a break: brighten line when it is sung</label>
-      <label class="check"><input type="checkbox" id="showNext"> Always show the next line</label>
+      <label class="check video-only"><input type="checkbox" id="singCue" checked> After a break: brighten line when it is sung</label>
+      <label class="check video-only"><input type="checkbox" id="showNext"> Always show the next line</label>
       <div class="row">
         <label class="btn">Own background image / video<input type="file" id="bgFile" accept="image/*,video/*" hidden></label>
         <button id="bgClear" hidden>Remove</button>
       </div>
     </section>
 
-    <section>
+    <section class="video-only">
       <h2><span>5</span> Show &amp; export</h2>
       <div class="row">
         <button id="present" class="primary" disabled>Present fullscreen</button>
@@ -208,7 +244,36 @@
     </section>
   </aside>
 
-  <main>
+  <main id="liveMain" class="live-only">
+    <div class="live-top">
+      <figure><figcaption>On screen now</figcaption><canvas id="liveNow" width="960" height="540"></canvas></figure>
+      <figure><figcaption>Next</figcaption><canvas id="liveNext" width="960" height="540"></canvas></figure>
+    </div>
+    <div class="live-controls">
+      <button id="livePrevBtn" title="Previous slide (←)">◀ Back</button>
+      <button id="liveNextBtn" class="primary" title="Next slide (→, Space, clicker)">Next ▶</button>
+      <button id="liveClear" title="Hide the text, keep the background (C)">Clear text</button>
+      <button id="liveBlack" title="Black screen (B or .)">Black</button>
+      <button id="liveOpen" title="Open the audience screen – put it on the projector">Open screen window</button>
+      <span id="liveScreenState" class="pill">Screen window not open</span>
+    </div>
+    <div class="live-body">
+      <div class="service">
+        <h3>Service</h3>
+        <ol id="serviceList"></ol>
+        <p id="serviceEmpty" class="muted">Add songs in the order they are sung.</p>
+        <button id="serviceAddCurrent">+ Add the song in the editor</button>
+        <select id="serviceAdd" aria-label="Add a song from the library"><option value="">+ Add from library…</option></select>
+      </div>
+      <div class="slides">
+        <h3 id="gridTitle"></h3>
+        <div id="slideGrid"></div>
+        <p class="muted keys"><kbd>→</kbd>/<kbd>Space</kbd> next · <kbd>←</kbd> back · <kbd>C</kbd> clear text · <kbd>B</kbd> black · <kbd>Home</kbd> first slide. Clickers work too.</p>
+      </div>
+    </div>
+  </main>
+
+  <main id="videoMain" class="video-only">
     <div id="stage">
       <canvas id="canvas" width="1920" height="1080"></canvas>
       <div id="tapNext" hidden></div>

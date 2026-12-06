@@ -167,3 +167,63 @@ export function drawFrame(ctx, W, H, s) {
     }
   }
 }
+
+// ---------- Live slides ----------
+
+/** Lay out a slide (each line followed by its translation) to fit the screen. */
+function slideLayout(ctx, W, H, slide, style) {
+  const tx = (text) => (style.caps ? text.toLocaleUpperCase() : text);
+  const showTr = style.showTr !== false;
+  const trScale = Number(style.trScale) || 0.6;
+  const maxH = H * (style.position === 'center' ? 0.82 : 0.5);
+  let size = H * 0.075 * (Number(style.scale) || 1);
+  for (let guard = 0; guard < 20; guard++) {
+    const items = [];
+    for (const l of slide.lines) {
+      items.push({ blk: layout(ctx, W, H, tx(l.text), { size, font: style.font, maxLines: 3 }), tr: false });
+      if (showTr && l.tr) items.push({ blk: layout(ctx, W, H, tx(l.tr), { size: size * trScale, font: style.font, weight: 500, maxLines: 3 }), tr: true });
+    }
+    const gapLine = size * 0.35, gapTr = size * 0.12;
+    let height = 0;
+    items.forEach((it, i) => { height += it.blk.height + (i ? (it.tr ? gapTr : gapLine) : 0); });
+    if (height <= maxH || size < H * 0.03) return { items, height, gapLine, gapTr, size };
+    size *= 0.92;
+  }
+  return null;
+}
+
+/**
+ * Draw one live-slide frame.
+ * @param s { bgTime, bg, style, slide, prev, mix (0..1 crossfade from prev to slide), clear, black (0..1), nextLine }
+ */
+export function drawSlide(ctx, W, H, s) {
+  drawBackground(ctx, W, H, s.bgTime, s.bg);
+  const style = s.style;
+  const hex = (c, d) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : d);
+  const colors = { main: hex(style.color, '#ffffff'), tr: hex(style.trColor, '#b8c7e0') };
+  const cy = { upper: H * 0.3, lower: H * 0.72 }[style.position] ?? H * 0.5;
+  const paintSlide = (slide, alpha) => {
+    if (!slide || alpha <= 0.003) return;
+    const lay = slideLayout(ctx, W, H, slide, style);
+    if (!lay) return;
+    let y = cy - lay.height / 2;
+    lay.items.forEach((it, i) => {
+      if (i) y += it.tr ? lay.gapTr : lay.gapLine;
+      paintBlock(ctx, W, it.blk, y + it.blk.height / 2, alpha, 1, it.tr ? colors.tr : colors.main);
+      y += it.blk.height;
+    });
+  };
+  if (!s.clear) {
+    const mix = s.mix ?? 1;
+    paintSlide(s.prev, 1 - mix);
+    paintSlide(s.slide, mix);
+    if (s.nextLine) {
+      const blk = layout(ctx, W, H, style.caps ? s.nextLine.toLocaleUpperCase() : s.nextLine, { size: H * 0.032, font: style.font, weight: 500, maxLines: 1 });
+      paintBlock(ctx, W, blk, H * 0.94, 0.45 * mix, 1, colors.main);
+    }
+  }
+  if (s.black > 0) {
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(1, s.black)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+}

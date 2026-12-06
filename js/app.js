@@ -1,6 +1,8 @@
 import { parseLyrics, parseLrcMeta, listSections, retimeFrom, splitTranslation, pairTranslation, applyTranslations, translationsOf, guessLanguage, translationJob, parseTime, formatTime, activeIndex, toLrc, toSrt, alignLyrics, wordsToCues } from './lyrics.js';
 import { THEMES, PALETTES, customPalette } from './backgrounds.js';
 import { drawFrame } from './renderer.js';
+import { loadLibrary, saveLibrary, newId, sortedSongs, mergeLibrary } from './library.js';
+import { initLive } from './live.js';
 
 const $ = (id) => document.getElementById(id);
 const media = $('media');
@@ -17,11 +19,13 @@ const state = {
   recorder: null,
   busy: false, // auto-sync running
   sections: [], // sections of the lyric sheet, for inserting repeats while tapping
+  bgFile: null, // the file behind bgMedia (sent to the live screen window)
+  songId: null, // library song shown in the editor (null = not saved yet)
 };
 
 // ---------- Settings (remembered between visits) ----------
 
-const LOOK = ['showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
+const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
 const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution'];
 
 for (const [key, t] of Object.entries(THEMES)) $('theme').add(new Option(t.name, key));
@@ -465,6 +469,10 @@ function tapKey(e) {
 $('tapSync').addEventListener('click', () => (state.tap ? (media.pause(), stopTap()) : startTap()));
 
 document.addEventListener('keydown', (e) => {
+  if (document.body.dataset.mode === 'live') {
+    if (!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.metaKey && !e.ctrlKey && !e.altKey) live.handleKey(e);
+    return;
+  }
   if (state.tap) return tapKey(e);
   if (e.key === ' ' && !/^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(e.target.tagName)) {
     e.preventDefault();
@@ -534,6 +542,7 @@ $('autoSync').addEventListener('click', async () => {
 // ---------- Background ----------
 
 function clearBg() {
+  state.bgFile = null;
   if (!state.bgMedia) return;
   if (state.bgMedia.pause) state.bgMedia.pause();
   URL.revokeObjectURL(state.bgMedia.src);
@@ -545,6 +554,7 @@ $('bgFile').addEventListener('change', (e) => {
   e.target.value = '';
   if (!file) return;
   clearBg();
+  state.bgFile = file;
   const url = URL.createObjectURL(file);
   if (file.type.startsWith('video/')) {
     const v = Object.assign(document.createElement('video'), { src: url, muted: true, loop: true, playsInline: true });
@@ -640,17 +650,26 @@ $('saveSrt').addEventListener('click', () => {
 
 // ---------- Render loop ----------
 
+/** The current look, for the lyric video and for live slides. */
+function look(forLive = false) {
+  const useSource = !forLive && $('theme').value === 'source' && state.hasVideo;
+  const theme = forLive && $('theme').value === 'source' ? 'aurora' : $('theme').value;
+  return {
+    bg: { theme, palette: $('palette').value, color: $('bgColor').value, custom: $('palette').value === 'custom' ? customPalette($('customA').value, $('customB').value) : null, media: state.bgMedia || (useSource ? media : null), dim: Number($('dim').value) },
+    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value) },
+  };
+}
+
 function frame() {
+  if (document.body.dataset.mode === 'live') return requestAnimationFrame(frame);
   const time = state.file ? media.currentTime : 0;
   const lead = state.tap ? 0 : Number($('lead').value); // while tapping, show lines exactly as stamped
-  const useSource = $('theme').value === 'source' && state.hasVideo;
   drawFrame(ctx, canvas.width, canvas.height, {
     time,
     bgTime: performance.now() / 1000,
     cues: state.cues,
     lead,
-    bg: { theme: $('theme').value, palette: $('palette').value, color: $('bgColor').value, custom: $('palette').value === 'custom' ? customPalette($('customA').value, $('customB').value) : null, media: state.bgMedia || (useSource ? media : null), dim: Number($('dim').value) },
-    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value) },
+    ...look(),
     title: $('title').value.trim(),
     subtitle: $('subtitle').value.trim(),
   });
@@ -669,6 +688,178 @@ function frame() {
   }
   requestAnimationFrame(frame);
 }
+
+// ---------- Song library ----------
+
+let library = loadLibrary();
+const saveLib = () => { if (!saveLibrary(library)) setStatus('This browser does not allow saving (private window or storage full).', true); };
+
+function editorSong() {
+  return {
+    title: $('title').value.trim(),
+    subtitle: $('subtitle').value.trim(),
+    lyrics: $('lyricsText').value,
+    translation: $('trText').value,
+    timing: timedCount() ? toLrc(state.cues) : '',
+  };
+}
+const songTitle = (s) => s.title || (s.lyrics || '').split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^\[/.test(l)) || 'Untitled song';
+
+function renderSongSelect() {
+  const sel = $('songSelect');
+  sel.length = 1;
+  for (const song of sortedSongs(library)) sel.add(new Option(song.title || 'Untitled song', song.id));
+  sel.value = state.songId || '';
+  $('songDelete').disabled = !state.songId;
+  $('songSave').textContent = state.songId ? 'Save copy' : 'Save to library';
+}
+
+/** Store the editor in the library (new song unless one is selected). Returns its id, or null without lyrics. */
+function saveEditor(asNew = false) {
+  const data = editorSong();
+  if (!data.lyrics.trim()) { setStatus('Paste lyrics first, then save the song.', true); return null; }
+  const id = !asNew && state.songId ? state.songId : newId();
+  library.songs[id] = { ...library.songs[id], ...data, id, title: songTitle(data), updated: Date.now() };
+  if (!data.title) $('title').value = library.songs[id].title;
+  state.songId = id;
+  saveLib();
+  renderSongSelect();
+  return id;
+}
+
+/** Autosave: keep the selected library song in step with the editor. */
+function autosave() {
+  if (!state.songId || !library.songs[state.songId]) return;
+  const data = editorSong();
+  const old = library.songs[state.songId];
+  if (['title', 'subtitle', 'lyrics', 'translation', 'timing'].every((k) => (old[k] || '') === (data[k] || ''))) return;
+  library.songs[state.songId] = { ...old, ...data, title: data.title || old.title, updated: Date.now() };
+  saveLib();
+  if ((old.title || '') !== (data.title || old.title)) renderSongSelect();
+}
+setInterval(autosave, 1500);
+
+function loadSong(id) {
+  const song = library.songs[id];
+  if (!song) return;
+  stopTap();
+  state.songId = id;
+  $('title').value = song.title || '';
+  $('subtitle').value = song.subtitle || '';
+  $('lyricsText').value = song.lyrics || '';
+  $('trText').value = song.translation || '';
+  state.cues = parseLyrics(song.timing || song.lyrics || '').cues;
+  state.sections = listSections(song.lyrics || '');
+  applyTranslationText(false);
+  renderCues();
+  renderSongSelect();
+  refresh();
+}
+
+function selectSong(id) {
+  autosave();
+  if (id && id === state.songId) { live.songChanged(); return; }
+  if (!state.songId && $('lyricsText').value.trim()) {
+    const kept = saveEditor(true); // never lose an unsaved song when switching
+    if (kept) setStatus(`“${library.songs[kept].title}” was saved to the library.`);
+  }
+  if (id) loadSong(id);
+  live.songChanged();
+}
+
+$('songSelect').addEventListener('change', () => selectSong($('songSelect').value || null));
+$('songSave').addEventListener('click', () => {
+  autosave();
+  const id = saveEditor(!!state.songId);
+  if (id) { setStatus(`Saved “${library.songs[id].title}”. Further changes are saved automatically.`); live.songChanged(); }
+});
+$('songNew').addEventListener('click', () => {
+  autosave();
+  stopTap();
+  state.songId = null;
+  for (const id of ['title', 'subtitle', 'lyricsText', 'trText']) $(id).value = '';
+  state.cues = [];
+  state.sections = [];
+  $('trInfo').textContent = '';
+  renderCues();
+  renderSongSelect();
+  refresh();
+  live.songChanged();
+});
+$('songDelete').addEventListener('click', () => {
+  const song = library.songs[state.songId];
+  if (!song || !confirm(`Delete “${song.title}” from the library? It stays in the editor until you start a new song.`)) return;
+  delete library.songs[state.songId];
+  library.service = library.service.filter((id) => id !== state.songId);
+  state.songId = null;
+  saveLib();
+  renderSongSelect();
+  live.songChanged();
+});
+$('libExport').addEventListener('click', () => {
+  autosave();
+  const data = { app: 'praise-songs-with-subs', version: 1, exported: new Date().toISOString(), ...library };
+  download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `song-library-${new Date().toISOString().slice(0, 10)}.json`);
+});
+$('libImport').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const n = mergeLibrary(library, JSON.parse(await file.text()));
+    saveLib();
+    renderSongSelect();
+    live.songChanged();
+    setStatus(`${n} song${n === 1 ? '' : 's'} imported.`);
+  } catch (err) {
+    setStatus(`Import failed: ${err.message}`, true);
+  }
+});
+
+// Slides follow the editor while typing.
+let liveTimer = 0;
+for (const id of ['title', 'lyricsText', 'trText']) {
+  $(id).addEventListener('input', () => { clearTimeout(liveTimer); liveTimer = setTimeout(() => live.songChanged(), 300); });
+}
+
+// ---------- Live slides ----------
+
+const live = initLive({
+  $,
+  lib: () => library,
+  saveLib,
+  selectedId: () => state.songId,
+  selectSong,
+  editorSong: () => ({ ...editorSong(), title: songTitle(editorSong()) }),
+  addEditorToService() {
+    autosave();
+    const id = state.songId || saveEditor();
+    if (!id) return null;
+    library.service.push(id);
+    saveLib();
+    return id;
+  },
+  look: () => look(true),
+  bgFile: () => (state.bgFile ? { blob: state.bgFile, kind: state.bgFile.type.startsWith('video/') ? 'video' : 'image' } : null),
+  setStatus,
+});
+
+function setMode(mode) {
+  document.body.dataset.mode = mode;
+  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.mode === mode));
+  try { localStorage.setItem('psws-mode', mode); } catch { /* storage unavailable */ }
+  if (mode === 'live') {
+    if (!media.paused) media.pause();
+    stopTap();
+    live.activate();
+  } else live.deactivate();
+}
+for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setMode(b.dataset.mode));
+let savedMode = 'video';
+try { savedMode = localStorage.getItem('psws-mode') || 'video'; } catch { /* storage unavailable */ }
+renderSongSelect();
+setMode(savedMode === 'live' ? 'live' : 'video');
+for (const id of ['linesPerSlide', 'nextOnScreen']) $(id).addEventListener('input', () => live.songChanged());
 
 // Fonts used only on the canvas are not fetched by the browser on their own: load the chosen one.
 function loadFont() {

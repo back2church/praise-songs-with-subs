@@ -248,3 +248,57 @@ test('translationJob tidies machine output', () => {
   const job = translationJob('JESUS ich bin ganz DEIN\nDas hat mich gerettet\nHalleluja!');
   assert.equal(job.build(["JESUS I'm all YOURs", 'That saved me.', 'Hallelujah!']), "JESUS I'm all YOURS\nThat saved me\nHallelujah!");
 });
+
+import { arrangement } from '../js/lyrics.js';
+import { buildSlides, slideName, cleanVideoTitle, rankLyrics, clearMatch } from '../js/slides.js';
+
+test('arrangement keeps sections in sung order with repeats', () => {
+  const sheet = 'Verse 1\na\nb\n\nChorus\nc x2\n\nVerse 2\nd\n\nChorus x2\n\nloose stanza\ne';
+  assert.deepEqual(arrangement(sheet).map((s) => [s.label, s.lines.join(',')]),
+    [['Verse 1', 'a,b'], ['Chorus', 'c,c'], ['Verse 2', 'd'], ['Chorus', 'c,c'], ['Chorus', 'c,c'], [null, 'loose stanza,e']]);
+  assert.deepEqual(arrangement('[00:01.00]a\n[00:02.00]b\n[00:03.00]\n[00:04.00]c').map((s) => s.lines), [['a', 'b'], ['c']]);
+});
+
+test('buildSlides splits sections evenly and attaches translations', () => {
+  const sheet = 'Strophe\nl1\nl2\nl3\nl4\nl5\n\nRefrain\nÖffne die Himmel // Open the heavens\nWeite das Tor';
+  const slides = buildSlides(sheet, new Map([['Weite das Tor', 'Widen the gate']]), 2);
+  assert.deepEqual(slides.map((s) => [slideName(s), s.lines.map((l) => l.text).join('+')]),
+    [['Strophe 1/3', 'l1+l2'], ['Strophe 2/3', 'l3+l4'], ['Strophe 3/3', 'l5'], ['Refrain', 'Öffne die Himmel+Weite das Tor']]);
+  assert.deepEqual(slides[3].lines.map((l) => l.tr), ['Open the heavens', 'Widen the gate']);
+  assert.equal(buildSlides('a\nb\nc', undefined, 4).length, 1);
+  assert.equal(slideName(buildSlides('a\n\nb')[1]), 'Part 2');
+});
+
+test('cleanVideoTitle', () => {
+  assert.deepEqual(cleanVideoTitle('Leeland - Way Maker (Official Live Video)'), { artist: 'Leeland', track: 'Way Maker' });
+  assert.deepEqual(cleanVideoTitle('Way Maker | Live at Church', 'Leeland - Topic'), { artist: 'Leeland', track: 'Way Maker' });
+  assert.deepEqual(cleanVideoTitle('Graves Into Gardens (feat. Brandon Lake) [Lyrics]', 'Elevation Worship'), { artist: 'Elevation Worship', track: 'Graves Into Gardens' });
+});
+
+test('rankLyrics prefers synced, same title and same length', () => {
+  const results = [
+    { trackName: 'Way Maker', artistName: 'Leeland', duration: 503, syncedLyrics: '[00:01.00]x' },
+    { trackName: 'Way Maker', artistName: 'Leeland', duration: 206, syncedLyrics: '[00:01.00]x' },
+    { trackName: 'Way Maker (Remix)', artistName: 'Someone', duration: 207, plainLyrics: 'x' },
+  ];
+  const ranked = rankLyrics(results, { track: 'Way Maker', artist: 'Leeland', duration: 207 });
+  assert.equal(ranked[0].duration, 206);
+  assert.equal(clearMatch(ranked, 207).duration, 206);
+  assert.equal(clearMatch(rankLyrics(results, { track: 'Way Maker', duration: 300 }), 300), null);
+});
+
+import { loadLibrary, saveLibrary, mergeLibrary } from '../js/library.js';
+
+test('library load/save/merge', () => {
+  const mem = { data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = v; } };
+  const lib = loadLibrary(mem);
+  assert.deepEqual(lib, { songs: {}, service: [] });
+  lib.songs.a = { id: 'a', title: 'A', lyrics: 'x' };
+  lib.service = ['a', 'gone'];
+  assert.equal(saveLibrary(lib, mem), true);
+  assert.deepEqual(loadLibrary(mem).service, ['a']);
+  assert.equal(mergeLibrary(lib, { songs: { b: { title: 'B', lyrics: 'y' }, bad: { title: 'no lyrics' } } }), 1);
+  assert.equal(lib.songs.b.id, 'b');
+  assert.throws(() => mergeLibrary(lib, { nope: 1 }));
+  assert.equal(saveLibrary(lib, { setItem() { throw new Error('quota'); } }), false);
+});
