@@ -248,3 +248,105 @@ test('translationJob tidies machine output', () => {
   const job = translationJob('JESUS ich bin ganz DEIN\nDas hat mich gerettet\nHalleluja!');
   assert.equal(job.build(["JESUS I'm all YOURs", 'That saved me.', 'Hallelujah!']), "JESUS I'm all YOURS\nThat saved me\nHallelujah!");
 });
+
+import { arrangement } from '../js/lyrics.js';
+import { buildSlides, slideName, cleanVideoTitle, rankLyrics, clearMatch } from '../js/slides.js';
+
+test('arrangement keeps sections in sung order with repeats', () => {
+  const sheet = 'Verse 1\na\nb\n\nChorus\nc x2\n\nVerse 2\nd\n\nChorus x2\n\nloose stanza\ne';
+  assert.deepEqual(arrangement(sheet).map((s) => [s.label, s.lines.join(',')]),
+    [['Verse 1', 'a,b'], ['Chorus', 'c,c'], ['Verse 2', 'd'], ['Chorus', 'c,c'], ['Chorus', 'c,c'], [null, 'loose stanza,e']]);
+  assert.deepEqual(arrangement('[00:01.00]a\n[00:02.00]b\n[00:03.00]\n[00:04.00]c').map((s) => s.lines), [['a', 'b'], ['c']]);
+});
+
+test('buildSlides splits sections evenly and attaches translations', () => {
+  const sheet = 'Strophe\nl1\nl2\nl3\nl4\nl5\n\nRefrain\nÖffne die Himmel // Open the heavens\nWeite das Tor';
+  const slides = buildSlides(sheet, new Map([['Weite das Tor', 'Widen the gate']]), 2);
+  assert.deepEqual(slides.map((s) => [slideName(s), s.lines.map((l) => l.text).join('+')]),
+    [['Strophe 1/3', 'l1+l2'], ['Strophe 2/3', 'l3+l4'], ['Strophe 3/3', 'l5'], ['Refrain', 'Öffne die Himmel+Weite das Tor']]);
+  assert.deepEqual(slides[3].lines.map((l) => l.tr), ['Open the heavens', 'Widen the gate']);
+  assert.equal(buildSlides('a\nb\nc', undefined, 4).length, 1);
+  assert.equal(slideName(buildSlides('a\n\nb')[1]), 'Part 2');
+});
+
+test('cleanVideoTitle', () => {
+  assert.deepEqual(cleanVideoTitle('Leeland - Way Maker (Official Live Video)'), { artist: 'Leeland', track: 'Way Maker' });
+  assert.deepEqual(cleanVideoTitle('Way Maker | Live at Church', 'Leeland - Topic'), { artist: 'Leeland', track: 'Way Maker' });
+  assert.deepEqual(cleanVideoTitle('Graves Into Gardens (feat. Brandon Lake) [Lyrics]', 'Elevation Worship'), { artist: 'Elevation Worship', track: 'Graves Into Gardens' });
+});
+
+test('rankLyrics prefers synced, same title and same length', () => {
+  const results = [
+    { trackName: 'Way Maker', artistName: 'Leeland', duration: 503, syncedLyrics: '[00:01.00]x' },
+    { trackName: 'Way Maker', artistName: 'Leeland', duration: 206, syncedLyrics: '[00:01.00]x' },
+    { trackName: 'Way Maker (Remix)', artistName: 'Someone', duration: 207, plainLyrics: 'x' },
+  ];
+  const ranked = rankLyrics(results, { track: 'Way Maker', artist: 'Leeland', duration: 207 });
+  assert.equal(ranked[0].duration, 206);
+  assert.equal(clearMatch(ranked, 207).duration, 206);
+  assert.equal(clearMatch(rankLyrics(results, { track: 'Way Maker', duration: 300 }), 300), null);
+});
+
+import { loadLibrary, saveLibrary, mergeLibrary } from '../js/library.js';
+
+test('library load/save/merge', () => {
+  const mem = { data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = v; } };
+  const lib = loadLibrary(mem);
+  assert.deepEqual(lib, { songs: {}, service: [] });
+  lib.songs.a = { id: 'a', title: 'A', lyrics: 'x' };
+  lib.service = ['a', 'gone'];
+  assert.equal(saveLibrary(lib, mem), true);
+  assert.deepEqual(loadLibrary(mem).service, ['a']);
+  assert.equal(mergeLibrary(lib, { songs: { b: { title: 'B', lyrics: 'y' }, bad: { title: 'no lyrics' } } }), 1);
+  assert.equal(lib.songs.b.id, 'b');
+  assert.throws(() => mergeLibrary(lib, { nope: 1 }));
+  assert.equal(saveLibrary(lib, { setItem() { throw new Error('quota'); } }), false);
+});
+
+import { parseYouTubeId } from '../js/youtube.js';
+
+test('parseYouTubeId', () => {
+  const id = 'dQw4w9WgXcQ';
+  for (const u of [id, `https://www.youtube.com/watch?v=${id}&t=30s`, `youtu.be/${id}?si=abc`, `https://youtube.com/shorts/${id}`,
+    `https://www.youtube-nocookie.com/embed/${id}`, `https://music.youtube.com/watch?v=${id}&list=x`, `https://m.youtube.com/live/${id}`]) {
+    assert.equal(parseYouTubeId(u), id, u);
+  }
+  assert.equal(parseYouTubeId('https://vimeo.com/123'), null);
+  assert.equal(parseYouTubeId('not a link'), null);
+});
+
+import { apiBase, blockedByBrowser, parseLines, wordsFromTranscription, translationMessages, wavBlob } from '../js/aiserver.js';
+
+test('AI server helpers', () => {
+  assert.equal(apiBase('https://mac-mini.tail1234.ts.net/'), 'https://mac-mini.tail1234.ts.net/v1');
+  assert.equal(apiBase('localhost:11434'), 'http://localhost:11434/v1');
+  assert.equal(apiBase('http://x:1234/v1/'), 'http://x:1234/v1');
+  assert.equal(blockedByBrowser('http://192.168.1.5:11434', 'https:'), true);
+  assert.equal(blockedByBrowser('http://localhost:11434', 'https:'), false);
+  assert.equal(blockedByBrowser('https://mac.ts.net', 'https:'), false);
+  assert.equal(blockedByBrowser('http://192.168.1.5:11434', 'http:'), false);
+  assert.deepEqual(parseLines('<think>hmm</think>```json\n{"lines":["a","b"]}\n```', 2), ['a', 'b']);
+  assert.deepEqual(parseLines('Here you go: ["a", "b"]', 2), ['a', 'b']);
+  assert.deepEqual(parseLines('1. a\n2) b', 2), ['a', 'b']);
+  const msgs = translationMessages(['x', 'y'], 'de', 'en');
+  assert.match(msgs[0].content, /from German to English/);
+  assert.match(msgs[0].content, /exactly 2 strings/);
+  assert.deepEqual(wordsFromTranscription({ words: [{ word: ' Holy', start: 1, end: 1.4 }] }), [{ text: 'Holy', start: 1, end: 1.4 }]);
+  assert.deepEqual(wordsFromTranscription({ segments: [{ start: 0, end: 2, text: 'a b' }] }).map((w) => [w.text, w.start, w.end]), [['a', 0, 1], ['b', 1, 2]]);
+  assert.equal(wavBlob(new Float32Array(16000)).size, 44 + 32000);
+});
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+test('the offline cache lists every app file, and Pages publishes them', () => {
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  const wanted = ['index.html', 'output.html', 'manifest.webmanifest'];
+  for (const dir of ['css', 'js', 'fonts', 'icons']) {
+    for (const f of fs.readdirSync(path.join(root, dir))) if (/\.(css|js|woff2|png|svg)$/.test(f)) wanted.push(`${dir}/${f}`);
+  }
+  for (const f of wanted) assert.ok(sw.includes(`"${f}"`), `sw.js is missing ${f}`);
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/pages.yml'), 'utf8');
+  for (const f of ['index.html', 'output.html', 'manifest.webmanifest', 'sw.js', 'css', 'js', 'fonts', 'icons']) assert.match(wf, new RegExp(`\\b${f.replace('.', '\\.')}\\b`));
+});

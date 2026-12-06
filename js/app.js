@@ -1,9 +1,15 @@
 import { parseLyrics, parseLrcMeta, listSections, retimeFrom, splitTranslation, pairTranslation, applyTranslations, translationsOf, guessLanguage, translationJob, parseTime, formatTime, activeIndex, toLrc, toSrt, alignLyrics, wordsToCues } from './lyrics.js';
 import { THEMES, PALETTES, customPalette } from './backgrounds.js';
 import { drawFrame } from './renderer.js';
+import { loadLibrary, saveLibrary, newId, sortedSongs, mergeLibrary } from './library.js';
+import { initLive } from './live.js';
+import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
+import { cleanVideoTitle, rankLyrics, clearMatch } from './slides.js';
+import { listModels, translateLines, transcribe, wavBlob, DEFAULT_STYLE, blockedByBrowser } from './aiserver.js';
 
 const $ = (id) => document.getElementById(id);
-const media = $('media');
+const videoEl = $('media');
+let media = videoEl; // the audio/video file, or a YouTubeMedia with the same interface
 const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const stage = $('stage');
@@ -17,12 +23,16 @@ const state = {
   recorder: null,
   busy: false, // auto-sync running
   sections: [], // sections of the lyric sheet, for inserting repeats while tapping
+  bgFile: null, // the file behind bgMedia (sent to the live screen window)
+  songId: null, // library song shown in the editor (null = not saved yet)
+  youtube: null, // YouTubeMedia while the song comes from YouTube
 };
 
 // ---------- Settings (remembered between visits) ----------
 
-const LOOK = ['showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
-const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution'];
+const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
+const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution', 'aiEngine', 'aiUrl', 'aiModel', 'aiKey', 'aiStyle', 'sttEngine', 'sttUrl', 'sttModel'];
+$('aiStyle').value = DEFAULT_STYLE;
 
 for (const [key, t] of Object.entries(THEMES)) $('theme').add(new Option(t.name, key));
 for (const [key, p] of Object.entries(PALETTES)) $('palette').add(new Option(p.name, key));
@@ -123,9 +133,11 @@ function refresh() {
   $('leadValue').textContent = `${Number($('lead').value).toFixed(1)} s`;
   $('play').disabled = $('seek').disabled = !hasMedia || rec;
   $('tapSync').disabled = !hasMedia || !state.cues.length || rec || state.busy;
-  $('autoSync').disabled = !hasMedia || rec || state.busy || !!state.tap;
+  $('autoSync').disabled = !hasMedia || rec || state.busy || !!state.tap || !!state.youtube;
+  $('autoSync').title = state.youtube ? 'Not possible with YouTube: the browser cannot listen to a YouTube video. Use Tap along or “Find lyrics online”.' : '';
   $('present').disabled = !hasMedia || rec;
-  $('record').disabled = !hasMedia || !!state.tap || state.busy;
+  $('record').disabled = !hasMedia || !!state.tap || state.busy || !!state.youtube;
+  $('record').title = state.youtube ? 'Not possible with YouTube videos (they cannot be copied). Use “Present fullscreen”, or save subtitles (.srt).' : '';
   $('saveLrc').disabled = $('saveSrt').disabled = !hasTimed;
   $('tapSync').textContent = state.tap ? 'Stop tapping' : 'Tap along';
   $('tapSync').classList.toggle('active', !!state.tap);
@@ -147,6 +159,7 @@ $('mediaFile').addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
   stopTap();
+  useYouTube(null);
   state.file = file;
   $('mediaName').textContent = file.name;
   if (media.src) URL.revokeObjectURL(media.src);
@@ -154,18 +167,137 @@ $('mediaFile').addEventListener('change', (e) => {
   media.load();
 });
 
-media.addEventListener('loadedmetadata', () => {
-  state.hasVideo = media.videoWidth > 0;
-  $('seek').max = media.duration || 1;
-  const opt = [...$('theme').options].find((o) => o.value === 'source');
-  if (state.hasVideo && !opt) $('theme').add(new Option('Video from the song file', 'source'));
-  if (!state.hasVideo && opt) { if ($('theme').value === 'source') $('theme').value = 'aurora'; opt.remove(); }
+function bindMedia(m) {
+  m.addEventListener('loadedmetadata', () => {
+    state.hasVideo = m.videoWidth > 0 && !state.youtube;
+    $('seek').max = m.duration || 1;
+    const opt = [...$('theme').options].find((o) => o.value === 'source');
+    if (state.hasVideo && !opt) $('theme').add(new Option('Video from the song file', 'source'));
+    if (!state.hasVideo && opt) { if ($('theme').value === 'source') $('theme').value = 'aurora'; opt.remove(); }
+    refresh();
+  });
+  m.addEventListener('error', () => {
+    if (m.error?.message && state.youtube) setStatus(m.error.message, true);
+    else if (state.file) setStatus(`This browser cannot play “${state.file.name}”. Try MP3, M4A, WAV or MP4.`, true);
+  });
+  for (const ev of ['play', 'pause', 'ended']) m.addEventListener(ev, refresh);
+}
+bindMedia(videoEl);
+
+// ---------- YouTube ----------
+
+/** Switch the song source to a YouTube video (id), or back to files (null). */
+function useYouTube(id) {
+  if (state.youtube) {
+    state.youtube.destroy();
+    state.youtube = null;
+    $('ytHost').textContent = '';
+  }
+  document.body.classList.toggle('youtube', !!id);
+  if (!id) { media = videoEl; return null; }
+  if (!videoEl.paused) videoEl.pause();
+  const yt = new YouTubeMedia($('ytHost'), id);
+  bindMedia(yt);
+  state.youtube = yt;
+  media = yt;
+  return yt;
+}
+
+$('ytLoad').addEventListener('click', loadYouTubeLink);
+$('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadYouTubeLink(); });
+
+async function loadYouTubeLink() {
+  const id = parseYouTubeId($('ytUrl').value);
+  if (!id) return setStatus('That is not a YouTube link. Copy the address of the video, e.g. https://www.youtube.com/watch?v=…', true);
+  stopTap();
+  const yt = useYouTube(id);
+  state.file = { name: 'YouTube video', youtube: true };
+  $('mediaName').textContent = 'Choose audio or video file…';
+  setStatus('Loading the YouTube video…');
   refresh();
+  const [info] = await Promise.all([videoInfo(id), yt.ready.catch(() => null)]);
+  if (state.youtube !== yt || yt.error) return refresh();
+  state.file.name = info.title || 'YouTube video';
+  yt.info = info;
+  if (!$('title').value.trim() && info.title) $('title').value = cleanVideoTitle(info.title, info.author).track || info.title;
+  setStatus(`“${state.file.name}” loaded. Lyrics are shown over the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
+  refresh();
+  findLyrics({ auto: true });
+}
+
+// ---------- Lyrics from LRCLIB (free lyrics database) ----------
+
+const LRCLIB_CLIENT = 'PraiseSongsWithSubs/1.0 (https://github.com/back2church/praise-songs-with-subs)';
+
+function lyricsQuery() {
+  const info = state.youtube?.info;
+  if (info?.title) {
+    const { artist, track } = cleanVideoTitle(info.title, info.author);
+    return { q: `${artist} ${track}`.trim(), artist, track };
+  }
+  const track = $('title').value.trim();
+  return { q: track, artist: '', track };
+}
+
+/** Search LRCLIB; with auto, apply a clear match to an empty editor and otherwise just list the results. */
+async function findLyrics({ auto = false } = {}) {
+  const query = auto || !$('lyricsQuery').value.trim() ? lyricsQuery() : { q: $('lyricsQuery').value.trim(), artist: '', track: $('lyricsQuery').value.trim() };
+  if (!query.q) return setStatus('Type the song title (and artist) to search for lyrics.', true);
+  $('lyricsQuery').value = query.q;
+  $('lyricsFind').open = true;
+  const box = $('lyricsResults');
+  box.textContent = 'Searching…';
+  let results;
+  try {
+    const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(query.q)}`, { headers: { 'Lrclib-Client': LRCLIB_CLIENT } });
+    if (!res.ok) throw new Error(res.status === 429 ? 'too many searches, wait a minute' : `error ${res.status}`);
+    results = await res.json();
+  } catch (err) {
+    box.textContent = `The lyrics search is not reachable (${err.message}).`;
+    return;
+  }
+  const duration = state.file ? media.duration : 0;
+  const ranked = rankLyrics(results, { track: query.track, artist: query.artist, duration });
+  box.textContent = '';
+  if (!ranked.length) { box.textContent = 'Nothing found. Try fewer words, or the English title.'; return; }
+  const best = clearMatch(ranked, duration);
+  for (const r of ranked.slice(0, 8)) {
+    const b = document.createElement('button');
+    b.className = 'result' + (r === best ? ' best' : '');
+    const len = r.duration ? `${Math.floor(r.duration / 60)}:${String(Math.round(r.duration % 60)).padStart(2, '0')}` : '';
+    const diff = duration && r.duration ? Math.round(r.duration - duration) : null;
+    b.append(Object.assign(document.createElement('b'), { textContent: r.trackName }), ` – ${r.artistName}`,
+      Object.assign(document.createElement('span'), {
+        className: 'meta',
+        textContent: [len, r.syncedLyrics ? 'timed' : r.plainLyrics ? 'text only' : 'no lyrics', diff != null && Math.abs(diff) <= 2 ? 'same length' : diff != null ? `${diff > 0 ? '+' : ''}${diff} s` : ''].filter(Boolean).join(' · '),
+      }));
+    b.addEventListener('click', () => applyFound(r));
+    box.append(b);
+  }
+  if (auto && best && !$('lyricsText').value.trim()) applyFound(best, true);
+  else if (auto) setStatus('Lyrics search done – pick the right version under “Find lyrics online”.');
+}
+
+function applyFound(r, auto = false) {
+  const text = r.syncedLyrics || r.plainLyrics;
+  if (!text) return setStatus('This entry has no lyrics.', true);
+  if ($('lyricsText').value.trim() && !auto && !confirm('Replace the lyrics in the editor with this version?')) return;
+  $('lyricsText').value = text;
+  if (!$('title').value.trim()) $('title').value = r.trackName;
+  if (!$('subtitle').value.trim()) $('subtitle').value = r.artistName;
+  state.cues = []; // no "replace timing?" question: this is new lyrics
+  applyLyrics();
+  live.songChanged();
+  setStatus(r.syncedLyrics
+    ? `Timed lyrics for “${r.trackName}” applied${auto ? ' (exact match)' : ''}. If the video starts later or earlier than the recording, use “Shift all”. Lyrics: LRCLIB.`
+    : `Lyrics for “${r.trackName}” applied (text only – time them with Tap along). Lyrics: LRCLIB.`);
+}
+
+$('lyricsSearch').addEventListener('click', () => findLyrics());
+$('lyricsQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') findLyrics(); });
+$('lyricsFind').addEventListener('toggle', () => {
+  if ($('lyricsFind').open && !$('lyricsQuery').value.trim()) $('lyricsQuery').value = lyricsQuery().q;
 });
-media.addEventListener('error', () => {
-  if (state.file) setStatus(`This browser cannot play “${state.file.name}”. Try MP3, M4A, WAV or MP4.`, true);
-});
-for (const ev of ['play', 'pause', 'ended']) media.addEventListener(ev, refresh);
 
 function togglePlay() {
   if (!state.file || state.recorder) return;
@@ -229,23 +361,73 @@ $('trAuto').addEventListener('click', async () => {
   if ($('trText').value.trim() && !confirm('Replace the translation in the box with a machine translation?')) return;
   $('trAuto').disabled = true;
   try {
-    trWorker ||= new Worker(new URL('./translate-worker.js', import.meta.url), { type: 'module' });
-    const lines = await new Promise((resolve, reject) => {
+    const [from, to] = $('trDirection').value.split('-');
+    const lines = $('aiEngine').value === 'server'
+      ? await translateLines(aiConfig(), job.lines, {
+        from, to, style: $('aiStyle').value.trim() || DEFAULT_STYLE,
+        onProgress: (i, n) => setStatus(`Your AI server is translating… ${i} of ${n} lines`),
+      })
+      : await browserTranslate(job.lines);
+    $('trText').value = job.build(lines);
+    applyTranslationText();
+    setStatus(`Draft translation of ${job.lines.length} lines ready. Please check it in the translation box${$('aiEngine').value === 'server' ? '.' : ' – machine translation is often too literal for songs.'}`);
+  } catch (err) {
+    setStatus(`Translation failed: ${err.message}`, true);
+  } finally {
+    $('trAuto').disabled = false;
+  }
+});
+
+function browserTranslate(lines) {
+  trWorker ||= new Worker(new URL('./translate-worker.js', import.meta.url), { type: 'module' });
+  return new Promise((resolve, reject) => {
       trWorker.onmessage = ({ data }) => {
         if (data.type === 'status') setStatus(data.text);
         else if (data.type === 'done') resolve(data.lines);
         else reject(new Error(data.text));
       };
       trWorker.onerror = (err) => reject(new Error(err.message || 'The translation model could not be loaded (internet needed the first time).'));
-      trWorker.postMessage({ lines: job.lines, direction: $('trDirection').value });
-    });
-    $('trText').value = job.build(lines);
-    applyTranslationText();
-    setStatus(`Draft translation of ${job.lines.length} lines ready. Please check it in the translation box – machine translation is often too literal for songs.`);
+    trWorker.postMessage({ lines, direction: $('trDirection').value });
+  });
+}
+
+// ---------- Own AI server ----------
+
+const aiConfig = () => ({ url: $('aiUrl').value.trim(), key: $('aiKey').value.trim(), model: $('aiModel').value.trim() });
+const sttConfig = () => ({ url: $('sttUrl').value.trim() || $('aiUrl').value.trim(), key: $('aiKey').value.trim(), model: $('sttModel').value.trim() || 'whisper-1' });
+
+function refreshAi() {
+  $('aiServerFields').hidden = $('aiEngine').value !== 'server';
+  $('sttServerFields').hidden = $('sttEngine').value !== 'server';
+  $('aiTest').hidden = $('aiEngine').value !== 'server' && $('sttEngine').value !== 'server';
+  const warn = [$('aiUrl').value, $('sttUrl').value].some((u) => u && blockedByBrowser(u));
+  $('aiInfo').classList.toggle('warn', warn);
+  if (warn) $('aiInfo').textContent = 'This page is https, so the browser will block an http:// server address (except localhost). Use an https:// address, e.g. with Tailscale – see the setup guide in the README.';
+}
+for (const id of ['aiEngine', 'sttEngine', 'aiUrl', 'sttUrl']) $(id).addEventListener('input', refreshAi);
+refreshAi();
+
+$('aiTest').addEventListener('click', async () => {
+  $('aiTest').disabled = true;
+  try {
+    const msgs = [];
+    if ($('aiEngine').value === 'server') {
+      const models = await listModels(aiConfig());
+      $('aiModels').textContent = '';
+      for (const m of models) $('aiModels').append(new Option(m, m));
+      if (!$('aiModel').value && models.length) { $('aiModel').value = models[0]; saveSettings(); }
+      if (models.length && $('aiModel').value && !models.includes($('aiModel').value)) msgs.push(`Connected, but the model “${$('aiModel').value}” is not on the server.`);
+      else msgs.push(`Connected – ${models.length} model${models.length === 1 ? '' : 's'} available${models.length ? ` (${models.slice(0, 4).join(', ')}${models.length > 4 ? ', …' : ''})` : ''}.`);
+    }
+    if ($('sttEngine').value === 'server') {
+      await listModels(sttConfig());
+      msgs.push('Speech server reachable.');
+    }
+    setStatus(msgs.join(' '));
   } catch (err) {
-    setStatus(`Translation failed: ${err.message}`, true);
+    setStatus(err.message, true);
   } finally {
-    $('trAuto').disabled = false;
+    $('aiTest').disabled = false;
   }
 });
 
@@ -465,6 +647,10 @@ function tapKey(e) {
 $('tapSync').addEventListener('click', () => (state.tap ? (media.pause(), stopTap()) : startTap()));
 
 document.addEventListener('keydown', (e) => {
+  if (document.body.dataset.mode === 'live') {
+    if (!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.metaKey && !e.ctrlKey && !e.altKey) live.handleKey(e);
+    return;
+  }
   if (state.tap) return tapKey(e);
   if (e.key === ' ' && !/^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(e.target.tagName)) {
     e.preventDefault();
@@ -499,30 +685,12 @@ $('autoSync').addEventListener('click', async () => {
   try {
     setStatus('Reading the audio…');
     const audio = await decodeAudio(state.file);
-    worker ||= new Worker(new URL('./transcribe-worker.js', import.meta.url), { type: 'module' });
-    const words = await new Promise((resolve, reject) => {
-      worker.onmessage = ({ data }) => {
-        if (data.type === 'status') setStatus(data.text);
-        else if (data.type === 'done') resolve(data.words);
-        else reject(new Error(data.text));
-      };
-      worker.onerror = (err) => reject(new Error(err.message || 'The speech model could not be loaded (internet needed the first time).'));
-      worker.postMessage({ audio, model: $('model').value, language: $('language').value }, [audio.buffer]);
-    });
+    const words = $('sttEngine').value === 'server'
+      ? (setStatus('Your speech server is listening to the song… this can take a few minutes.'),
+        await transcribe(sttConfig(), wavBlob(audio), { language: { english: 'en', german: 'de', french: 'fr', italian: 'it', spanish: 'es', portuguese: 'pt' }[$('language').value] || '' }))
+      : await browserTranscribe(audio);
     if (!words.length) throw new Error('No singing was recognised in this file.');
-    if (lines.length) {
-      const cues = alignLyrics(lines, words);
-      if (cues.every((c) => c.t == null)) throw new Error('The lyrics do not seem to match what is sung. Check the text or use “Tap along”.');
-      applyTranslations(cues, translationsOf(state.cues));
-      state.cues = cues;
-      const extra = cues.filter((c) => c.text).length - lines.length;
-      setStatus(`Timing found${extra > 0 ? `, including ${extra} repeated line${extra > 1 ? 's' : ''} that the sheet lists only once` : ''}. Play it back to check – every time can be edited.`);
-    } else {
-      state.cues = wordsToCues(words);
-      $('lyricsText').value = state.cues.filter((c) => c.text).map((c) => c.text).join('\n');
-      setStatus('Lyrics written from the recording. Please proofread – sung words are often misheard.');
-    }
-    renderCues();
+    applyAutoSync(words, lines);
   } catch (err) {
     setStatus(`Auto-sync failed: ${err.message}`, true);
   } finally {
@@ -531,9 +699,40 @@ $('autoSync').addEventListener('click', async () => {
   }
 });
 
+function browserTranscribe(audio) {
+  worker ||= new Worker(new URL('./transcribe-worker.js', import.meta.url), { type: 'module' });
+  return new Promise((resolve, reject) => {
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'status') setStatus(data.text);
+      else if (data.type === 'done') resolve(data.words);
+      else reject(new Error(data.text));
+    };
+    worker.onerror = (err) => reject(new Error(err.message || 'The speech model could not be loaded (internet needed the first time).'));
+    worker.postMessage({ audio, model: $('model').value, language: $('language').value }, [audio.buffer]);
+  });
+}
+
+/** Turn recognised words into timing: align them to the lyrics, or write lyrics from them. */
+function applyAutoSync(words, lines) {
+  if (lines.length) {
+    const cues = alignLyrics(lines, words);
+    if (cues.every((c) => c.t == null)) throw new Error('The lyrics do not seem to match what is sung. Check the text or use “Tap along”.');
+    applyTranslations(cues, translationsOf(state.cues));
+    state.cues = cues;
+    const extra = cues.filter((c) => c.text).length - lines.length;
+    setStatus(`Timing found${extra > 0 ? `, including ${extra} repeated line${extra > 1 ? 's' : ''} that the sheet lists only once` : ''}. Play it back to check – every time can be edited.`);
+  } else {
+    state.cues = wordsToCues(words);
+    $('lyricsText').value = state.cues.filter((c) => c.text).map((c) => c.text).join('\n');
+    setStatus('Lyrics written from the recording. Please proofread – sung words are often misheard.');
+  }
+  renderCues();
+}
+
 // ---------- Background ----------
 
 function clearBg() {
+  state.bgFile = null;
   if (!state.bgMedia) return;
   if (state.bgMedia.pause) state.bgMedia.pause();
   URL.revokeObjectURL(state.bgMedia.src);
@@ -545,6 +744,7 @@ $('bgFile').addEventListener('change', (e) => {
   e.target.value = '';
   if (!file) return;
   clearBg();
+  state.bgFile = file;
   const url = URL.createObjectURL(file);
   if (file.type.startsWith('video/')) {
     const v = Object.assign(document.createElement('video'), { src: url, muted: true, loop: true, playsInline: true });
@@ -640,18 +840,27 @@ $('saveSrt').addEventListener('click', () => {
 
 // ---------- Render loop ----------
 
+/** The current look, for the lyric video and for live slides. */
+function look(forLive = false) {
+  const useSource = !forLive && $('theme').value === 'source' && state.hasVideo;
+  const theme = forLive && $('theme').value === 'source' ? 'aurora' : $('theme').value;
+  return {
+    bg: { theme, palette: $('palette').value, color: $('bgColor').value, custom: $('palette').value === 'custom' ? customPalette($('customA').value, $('customB').value) : null, media: state.bgMedia || (useSource ? media : null), dim: Number($('dim').value) },
+    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value) },
+  };
+}
+
 function frame() {
+  if (document.body.dataset.mode === 'live') return requestAnimationFrame(frame);
   const time = state.file ? media.currentTime : 0;
   const lead = state.tap ? 0 : Number($('lead').value); // while tapping, show lines exactly as stamped
-  const useSource = $('theme').value === 'source' && state.hasVideo;
   drawFrame(ctx, canvas.width, canvas.height, {
     time,
     bgTime: performance.now() / 1000,
     cues: state.cues,
     lead,
-    bg: { theme: $('theme').value, palette: $('palette').value, color: $('bgColor').value, custom: $('palette').value === 'custom' ? customPalette($('customA').value, $('customB').value) : null, media: state.bgMedia || (useSource ? media : null), dim: Number($('dim').value) },
-    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value) },
-    title: $('title').value.trim(),
+    ...(state.youtube ? { ...look(), bg: { ...look().bg, transparent: true, media: null } } : look()),
+    title: state.youtube ? '' : $('title').value.trim(),
     subtitle: $('subtitle').value.trim(),
   });
 
@@ -669,6 +878,191 @@ function frame() {
   }
   requestAnimationFrame(frame);
 }
+
+// ---------- Song library ----------
+
+let library = loadLibrary();
+const saveLib = () => { if (!saveLibrary(library)) setStatus('This browser does not allow saving (private window or storage full).', true); };
+
+function editorSong() {
+  return {
+    title: $('title').value.trim(),
+    subtitle: $('subtitle').value.trim(),
+    lyrics: $('lyricsText').value,
+    translation: $('trText').value,
+    timing: timedCount() ? toLrc(state.cues) : '',
+  };
+}
+const songTitle = (s) => s.title || (s.lyrics || '').split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^\[/.test(l)) || 'Untitled song';
+
+function renderSongSelect() {
+  const sel = $('songSelect');
+  sel.length = 1;
+  for (const song of sortedSongs(library)) sel.add(new Option(song.title || 'Untitled song', song.id));
+  sel.value = state.songId || '';
+  $('songDelete').disabled = !state.songId;
+  $('songSave').textContent = state.songId ? 'Save copy' : 'Save to library';
+}
+
+/** Store the editor in the library (new song unless one is selected). Returns its id, or null without lyrics. */
+function saveEditor(asNew = false) {
+  const data = editorSong();
+  if (!data.lyrics.trim()) { setStatus('Paste lyrics first, then save the song.', true); return null; }
+  const id = !asNew && state.songId ? state.songId : newId();
+  library.songs[id] = { ...library.songs[id], ...data, id, title: songTitle(data), updated: Date.now() };
+  if (!data.title) $('title').value = library.songs[id].title;
+  state.songId = id;
+  saveLib();
+  renderSongSelect();
+  return id;
+}
+
+/** Autosave: keep the selected library song in step with the editor. */
+function autosave() {
+  if (!state.songId || !library.songs[state.songId]) return;
+  const data = editorSong();
+  const old = library.songs[state.songId];
+  if (['title', 'subtitle', 'lyrics', 'translation', 'timing'].every((k) => (old[k] || '') === (data[k] || ''))) return;
+  library.songs[state.songId] = { ...old, ...data, title: data.title || old.title, updated: Date.now() };
+  saveLib();
+  if ((old.title || '') !== (data.title || old.title)) renderSongSelect();
+}
+setInterval(autosave, 1500);
+
+function loadSong(id) {
+  const song = library.songs[id];
+  if (!song) return;
+  stopTap();
+  state.songId = id;
+  $('title').value = song.title || '';
+  $('subtitle').value = song.subtitle || '';
+  $('lyricsText').value = song.lyrics || '';
+  $('trText').value = song.translation || '';
+  state.cues = parseLyrics(song.timing || song.lyrics || '').cues;
+  state.sections = listSections(song.lyrics || '');
+  applyTranslationText(false);
+  renderCues();
+  renderSongSelect();
+  refresh();
+}
+
+function selectSong(id) {
+  autosave();
+  if (id && id === state.songId) { live.songChanged(); return; }
+  if (!state.songId && $('lyricsText').value.trim()) {
+    const kept = saveEditor(true); // never lose an unsaved song when switching
+    if (kept) setStatus(`“${library.songs[kept].title}” was saved to the library.`);
+  }
+  if (id) loadSong(id);
+  live.songChanged();
+}
+
+$('songSelect').addEventListener('change', () => selectSong($('songSelect').value || null));
+$('songSave').addEventListener('click', () => {
+  autosave();
+  const id = saveEditor(!!state.songId);
+  if (id) { setStatus(`Saved “${library.songs[id].title}”. Further changes are saved automatically.`); live.songChanged(); }
+});
+$('songNew').addEventListener('click', () => {
+  autosave();
+  stopTap();
+  state.songId = null;
+  for (const id of ['title', 'subtitle', 'lyricsText', 'trText']) $(id).value = '';
+  state.cues = [];
+  state.sections = [];
+  $('trInfo').textContent = '';
+  renderCues();
+  renderSongSelect();
+  refresh();
+  live.songChanged();
+});
+$('songDelete').addEventListener('click', () => {
+  const song = library.songs[state.songId];
+  if (!song || !confirm(`Delete “${song.title}” from the library? It stays in the editor until you start a new song.`)) return;
+  delete library.songs[state.songId];
+  library.service = library.service.filter((id) => id !== state.songId);
+  state.songId = null;
+  saveLib();
+  renderSongSelect();
+  live.songChanged();
+});
+$('libExport').addEventListener('click', () => {
+  autosave();
+  const data = { app: 'praise-songs-with-subs', version: 1, exported: new Date().toISOString(), ...library };
+  download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `song-library-${new Date().toISOString().slice(0, 10)}.json`);
+});
+$('libImport').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const n = mergeLibrary(library, JSON.parse(await file.text()));
+    saveLib();
+    renderSongSelect();
+    live.songChanged();
+    setStatus(`${n} song${n === 1 ? '' : 's'} imported.`);
+  } catch (err) {
+    setStatus(`Import failed: ${err.message}`, true);
+  }
+});
+
+// Slides follow the editor while typing.
+let liveTimer = 0;
+for (const id of ['title', 'lyricsText', 'trText']) {
+  $(id).addEventListener('input', () => { clearTimeout(liveTimer); liveTimer = setTimeout(() => live.songChanged(), 300); });
+}
+
+// ---------- Live slides ----------
+
+const live = initLive({
+  $,
+  lib: () => library,
+  saveLib,
+  selectedId: () => state.songId,
+  selectSong,
+  editorSong: () => ({ ...editorSong(), title: songTitle(editorSong()) }),
+  addEditorToService() {
+    autosave();
+    const id = state.songId || saveEditor();
+    if (!id) return null;
+    library.service.push(id);
+    saveLib();
+    return id;
+  },
+  look: () => look(true),
+  bgFile: () => (state.bgFile ? { blob: state.bgFile, kind: state.bgFile.type.startsWith('video/') ? 'video' : 'image' } : null),
+  setStatus,
+});
+
+function setMode(mode) {
+  document.body.dataset.mode = mode;
+  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.mode === mode));
+  try { localStorage.setItem('psws-mode', mode); } catch { /* storage unavailable */ }
+  if (mode === 'live') {
+    if (!media.paused) media.pause();
+    stopTap();
+    live.activate();
+  } else live.deactivate();
+}
+for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setMode(b.dataset.mode));
+let savedMode = 'video';
+try { savedMode = localStorage.getItem('psws-mode') || 'video'; } catch { /* storage unavailable */ }
+renderSongSelect();
+setMode(savedMode === 'live' ? 'live' : 'video');
+for (const id of ['linesPerSlide', 'nextOnScreen']) $(id).addEventListener('input', () => live.songChanged());
+
+// ---------- Installable app (works offline once opened) ----------
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+let installPrompt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; $('installApp').hidden = false; });
+$('installApp').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => {});
+  installPrompt = null;
+  $('installApp').hidden = true;
+});
 
 // Fonts used only on the canvas are not fetched by the browser on their own: load the chosen one.
 function loadFont() {

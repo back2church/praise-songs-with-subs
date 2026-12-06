@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Praise Songs – Screen</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#11141a">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="Praise Songs">
+  <link rel="stylesheet" href="css/fonts.css">
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; object-fit: contain; }
+    body.idle { cursor: none; }
+    #hint {
+      position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 8px;
+      background: rgba(0,0,0,.7); color: #fff; font: 16px system-ui, sans-serif; transition: opacity .6s; text-align: center;
+    }
+    #hint.gone { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <canvas id="screen" width="1920" height="1080"></canvas>
+  <div id="hint">Double-click or press <b>F</b> for full screen.<br>Move this window to the projector first.</div>
+  <script type="module" src="js/output.js"></script>
+</body>
+</html>

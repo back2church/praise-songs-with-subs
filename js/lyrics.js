@@ -83,6 +83,57 @@ export function expandSections(text) {
 }
 
 /**
+ * The song in sung order as sections: [{ label, lines }]. Repeated sections (label written
+ * again, "Chorus x2") appear again; "x2" after a line repeats the line inside its section.
+ * Unlabelled stanzas (separated by blank lines) get label null. Timed lyrics (LRC/SRT) are
+ * split into stanzas at breaks.
+ */
+export function arrangement(text) {
+  text = String(text || '');
+  const { timed, cues } = parseLyrics(text);
+  if (timed) {
+    const out = [];
+    let cur = null;
+    for (const c of cues) {
+      if (!c.text) { cur = null; continue; }
+      if (!cur) out.push((cur = { label: null, lines: [] }));
+      cur.lines.push(c.tr ? `${c.text} // ${c.tr}` : c.text);
+    }
+    return out;
+  }
+  const out = [];
+  const known = new Map();
+  let open = null; // { key, label, times, lines }
+  const close = () => {
+    if (!open) return;
+    if (open.lines.length) {
+      if (open.key) known.set(open.key, { label: open.label, lines: open.lines });
+      for (let k = 0; k < open.times; k++) out.push({ label: open.label, lines: open.lines });
+    } else if (open.key && known.has(open.key)) {
+      for (let k = 0; k < open.times; k++) out.push(known.get(open.key));
+    }
+    open = null;
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) { close(); continue; }
+    const h = line.match(SECTION_RE);
+    if (h) {
+      close();
+      const label = (h[1] || h[2]).trim().replace(/\s+/g, ' ');
+      open = { key: label.toLowerCase(), label: label.charAt(0).toUpperCase() + label.slice(1), times: times(h[3], h[4]), lines: [] };
+      continue;
+    }
+    if (!open) open = { key: null, label: null, times: 1, lines: [] };
+    const r = line.match(LINE_TIMES_RE);
+    const body = r ? line.slice(0, r.index).trim() : line;
+    for (let k = 0; k < (r ? times(r[1], r[2]) : 1); k++) open.lines.push(body);
+  }
+  close();
+  return out;
+}
+
+/**
  * The sections of a lyric sheet, for inserting repeats while tapping.
  * Labelled sections use their label; unlabelled stanzas (separated by blank lines)
  * are named after their first words. Each section appears once, with its lines.
