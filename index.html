@@ -255,6 +255,53 @@
         <button id="saveSrt" disabled>Subtitles (.srt)</button>
       </div>
     </section>
+    <section>
+      <h2>AI (optional)</h2>
+      <details id="aiDetails">
+        <summary>Use your own AI server, e.g. Ollama on a Mac mini</summary>
+        <label class="field">Translation
+          <select id="aiEngine">
+            <option value="browser">In this browser (free, basic)</option>
+            <option value="server">Own AI server (better)</option>
+          </select>
+        </label>
+        <div id="aiServerFields">
+          <label class="field">Server address
+            <input type="url" id="aiUrl" placeholder="https://mac-mini.your-tailnet.ts.net">
+          </label>
+          <div class="grid">
+            <label>Model
+              <input type="text" id="aiModel" list="aiModels" placeholder="e.g. llama3.1:8b">
+              <datalist id="aiModels"></datalist>
+            </label>
+            <label>API key (if needed)
+              <input type="password" id="aiKey" autocomplete="off" placeholder="optional">
+            </label>
+          </div>
+          <label class="field">Translation style
+            <textarea id="aiStyle" rows="3"></textarea>
+          </label>
+        </div>
+        <label class="field">Speech recognition (auto-sync)
+          <select id="sttEngine">
+            <option value="browser">In this browser (Whisper)</option>
+            <option value="server">Own speech server (OpenAI-compatible)</option>
+          </select>
+        </label>
+        <div id="sttServerFields" class="grid">
+          <label>Speech server address
+            <input type="url" id="sttUrl" placeholder="https://… (empty = same as above)">
+          </label>
+          <label>Speech model
+            <input type="text" id="sttModel" placeholder="whisper-1">
+          </label>
+        </div>
+        <div class="row">
+          <button id="aiTest">Test connection</button>
+        </div>
+        <p id="aiInfo" class="muted">Setup guide: <a href="https://github.com/back2church/praise-songs-with-subs#use-your-own-ai-server" target="_blank" rel="noopener">own AI server</a>. Settings and key stay in this browser.</p>
+      </details>
+    </section>
   </aside>
 
   <main id="liveMain" class="live-only">

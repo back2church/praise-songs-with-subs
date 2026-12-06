@@ -314,3 +314,24 @@ test('parseYouTubeId', () => {
   assert.equal(parseYouTubeId('https://vimeo.com/123'), null);
   assert.equal(parseYouTubeId('not a link'), null);
 });
+
+import { apiBase, blockedByBrowser, parseLines, wordsFromTranscription, translationMessages, wavBlob } from '../js/aiserver.js';
+
+test('AI server helpers', () => {
+  assert.equal(apiBase('https://mac-mini.tail1234.ts.net/'), 'https://mac-mini.tail1234.ts.net/v1');
+  assert.equal(apiBase('localhost:11434'), 'http://localhost:11434/v1');
+  assert.equal(apiBase('http://x:1234/v1/'), 'http://x:1234/v1');
+  assert.equal(blockedByBrowser('http://192.168.1.5:11434', 'https:'), true);
+  assert.equal(blockedByBrowser('http://localhost:11434', 'https:'), false);
+  assert.equal(blockedByBrowser('https://mac.ts.net', 'https:'), false);
+  assert.equal(blockedByBrowser('http://192.168.1.5:11434', 'http:'), false);
+  assert.deepEqual(parseLines('<think>hmm</think>```json\n{"lines":["a","b"]}\n```', 2), ['a', 'b']);
+  assert.deepEqual(parseLines('Here you go: ["a", "b"]', 2), ['a', 'b']);
+  assert.deepEqual(parseLines('1. a\n2) b', 2), ['a', 'b']);
+  const msgs = translationMessages(['x', 'y'], 'de', 'en');
+  assert.match(msgs[0].content, /from German to English/);
+  assert.match(msgs[0].content, /exactly 2 strings/);
+  assert.deepEqual(wordsFromTranscription({ words: [{ word: ' Holy', start: 1, end: 1.4 }] }), [{ text: 'Holy', start: 1, end: 1.4 }]);
+  assert.deepEqual(wordsFromTranscription({ segments: [{ start: 0, end: 2, text: 'a b' }] }).map((w) => [w.text, w.start, w.end]), [['a', 0, 1], ['b', 1, 2]]);
+  assert.equal(wavBlob(new Float32Array(16000)).size, 44 + 32000);
+});

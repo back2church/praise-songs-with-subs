@@ -5,6 +5,7 @@ import { loadLibrary, saveLibrary, newId, sortedSongs, mergeLibrary } from './li
 import { initLive } from './live.js';
 import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
 import { cleanVideoTitle, rankLyrics, clearMatch } from './slides.js';
+import { listModels, translateLines, transcribe, wavBlob, DEFAULT_STYLE, blockedByBrowser } from './aiserver.js';
 
 const $ = (id) => document.getElementById(id);
 const videoEl = $('media');
@@ -30,7 +31,8 @@ const state = {
 // ---------- Settings (remembered between visits) ----------
 
 const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
-const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution'];
+const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution', 'aiEngine', 'aiUrl', 'aiModel', 'aiKey', 'aiStyle', 'sttEngine', 'sttUrl', 'sttModel'];
+$('aiStyle').value = DEFAULT_STYLE;
 
 for (const [key, t] of Object.entries(THEMES)) $('theme').add(new Option(t.name, key));
 for (const [key, p] of Object.entries(PALETTES)) $('palette').add(new Option(p.name, key));
@@ -359,23 +361,73 @@ $('trAuto').addEventListener('click', async () => {
   if ($('trText').value.trim() && !confirm('Replace the translation in the box with a machine translation?')) return;
   $('trAuto').disabled = true;
   try {
-    trWorker ||= new Worker(new URL('./translate-worker.js', import.meta.url), { type: 'module' });
-    const lines = await new Promise((resolve, reject) => {
+    const [from, to] = $('trDirection').value.split('-');
+    const lines = $('aiEngine').value === 'server'
+      ? await translateLines(aiConfig(), job.lines, {
+        from, to, style: $('aiStyle').value.trim() || DEFAULT_STYLE,
+        onProgress: (i, n) => setStatus(`Your AI server is translating… ${i} of ${n} lines`),
+      })
+      : await browserTranslate(job.lines);
+    $('trText').value = job.build(lines);
+    applyTranslationText();
+    setStatus(`Draft translation of ${job.lines.length} lines ready. Please check it in the translation box${$('aiEngine').value === 'server' ? '.' : ' – machine translation is often too literal for songs.'}`);
+  } catch (err) {
+    setStatus(`Translation failed: ${err.message}`, true);
+  } finally {
+    $('trAuto').disabled = false;
+  }
+});
+
+function browserTranslate(lines) {
+  trWorker ||= new Worker(new URL('./translate-worker.js', import.meta.url), { type: 'module' });
+  return new Promise((resolve, reject) => {
       trWorker.onmessage = ({ data }) => {
         if (data.type === 'status') setStatus(data.text);
         else if (data.type === 'done') resolve(data.lines);
         else reject(new Error(data.text));
       };
       trWorker.onerror = (err) => reject(new Error(err.message || 'The translation model could not be loaded (internet needed the first time).'));
-      trWorker.postMessage({ lines: job.lines, direction: $('trDirection').value });
-    });
-    $('trText').value = job.build(lines);
-    applyTranslationText();
-    setStatus(`Draft translation of ${job.lines.length} lines ready. Please check it in the translation box – machine translation is often too literal for songs.`);
+    trWorker.postMessage({ lines, direction: $('trDirection').value });
+  });
+}
+
+// ---------- Own AI server ----------
+
+const aiConfig = () => ({ url: $('aiUrl').value.trim(), key: $('aiKey').value.trim(), model: $('aiModel').value.trim() });
+const sttConfig = () => ({ url: $('sttUrl').value.trim() || $('aiUrl').value.trim(), key: $('aiKey').value.trim(), model: $('sttModel').value.trim() || 'whisper-1' });
+
+function refreshAi() {
+  $('aiServerFields').hidden = $('aiEngine').value !== 'server';
+  $('sttServerFields').hidden = $('sttEngine').value !== 'server';
+  $('aiTest').hidden = $('aiEngine').value !== 'server' && $('sttEngine').value !== 'server';
+  const warn = [$('aiUrl').value, $('sttUrl').value].some((u) => u && blockedByBrowser(u));
+  $('aiInfo').classList.toggle('warn', warn);
+  if (warn) $('aiInfo').textContent = 'This page is https, so the browser will block an http:// server address (except localhost). Use an https:// address, e.g. with Tailscale – see the setup guide in the README.';
+}
+for (const id of ['aiEngine', 'sttEngine', 'aiUrl', 'sttUrl']) $(id).addEventListener('input', refreshAi);
+refreshAi();
+
+$('aiTest').addEventListener('click', async () => {
+  $('aiTest').disabled = true;
+  try {
+    const msgs = [];
+    if ($('aiEngine').value === 'server') {
+      const models = await listModels(aiConfig());
+      $('aiModels').textContent = '';
+      for (const m of models) $('aiModels').append(new Option(m, m));
+      if (!$('aiModel').value && models.length) { $('aiModel').value = models[0]; saveSettings(); }
+      if (models.length && $('aiModel').value && !models.includes($('aiModel').value)) msgs.push(`Connected, but the model “${$('aiModel').value}” is not on the server.`);
+      else msgs.push(`Connected – ${models.length} model${models.length === 1 ? '' : 's'} available${models.length ? ` (${models.slice(0, 4).join(', ')}${models.length > 4 ? ', …' : ''})` : ''}.`);
+    }
+    if ($('sttEngine').value === 'server') {
+      await listModels(sttConfig());
+      msgs.push('Speech server reachable.');
+    }
+    setStatus(msgs.join(' '));
   } catch (err) {
-    setStatus(`Translation failed: ${err.message}`, true);
+    setStatus(err.message, true);
   } finally {
-    $('trAuto').disabled = false;
+    $('aiTest').disabled = false;
   }
 });
 
@@ -633,30 +685,12 @@ $('autoSync').addEventListener('click', async () => {
   try {
     setStatus('Reading the audio…');
     const audio = await decodeAudio(state.file);
-    worker ||= new Worker(new URL('./transcribe-worker.js', import.meta.url), { type: 'module' });
-    const words = await new Promise((resolve, reject) => {
-      worker.onmessage = ({ data }) => {
-        if (data.type === 'status') setStatus(data.text);
-        else if (data.type === 'done') resolve(data.words);
-        else reject(new Error(data.text));
-      };
-      worker.onerror = (err) => reject(new Error(err.message || 'The speech model could not be loaded (internet needed the first time).'));
-      worker.postMessage({ audio, model: $('model').value, language: $('language').value }, [audio.buffer]);
-    });
+    const words = $('sttEngine').value === 'server'
+      ? (setStatus('Your speech server is listening to the song… this can take a few minutes.'),
+        await transcribe(sttConfig(), wavBlob(audio), { language: { english: 'en', german: 'de', french: 'fr', italian: 'it', spanish: 'es', portuguese: 'pt' }[$('language').value] || '' }))
+      : await browserTranscribe(audio);
     if (!words.length) throw new Error('No singing was recognised in this file.');
-    if (lines.length) {
-      const cues = alignLyrics(lines, words);
-      if (cues.every((c) => c.t == null)) throw new Error('The lyrics do not seem to match what is sung. Check the text or use “Tap along”.');
-      applyTranslations(cues, translationsOf(state.cues));
-      state.cues = cues;
-      const extra = cues.filter((c) => c.text).length - lines.length;
-      setStatus(`Timing found${extra > 0 ? `, including ${extra} repeated line${extra > 1 ? 's' : ''} that the sheet lists only once` : ''}. Play it back to check – every time can be edited.`);
-    } else {
-      state.cues = wordsToCues(words);
-      $('lyricsText').value = state.cues.filter((c) => c.text).map((c) => c.text).join('\n');
-      setStatus('Lyrics written from the recording. Please proofread – sung words are often misheard.');
-    }
-    renderCues();
+    applyAutoSync(words, lines);
   } catch (err) {
     setStatus(`Auto-sync failed: ${err.message}`, true);
   } finally {
@@ -664,6 +698,36 @@ $('autoSync').addEventListener('click', async () => {
     refresh();
   }
 });
+
+function browserTranscribe(audio) {
+  worker ||= new Worker(new URL('./transcribe-worker.js', import.meta.url), { type: 'module' });
+  return new Promise((resolve, reject) => {
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'status') setStatus(data.text);
+      else if (data.type === 'done') resolve(data.words);
+      else reject(new Error(data.text));
+    };
+    worker.onerror = (err) => reject(new Error(err.message || 'The speech model could not be loaded (internet needed the first time).'));
+    worker.postMessage({ audio, model: $('model').value, language: $('language').value }, [audio.buffer]);
+  });
+}
+
+/** Turn recognised words into timing: align them to the lyrics, or write lyrics from them. */
+function applyAutoSync(words, lines) {
+  if (lines.length) {
+    const cues = alignLyrics(lines, words);
+    if (cues.every((c) => c.t == null)) throw new Error('The lyrics do not seem to match what is sung. Check the text or use “Tap along”.');
+    applyTranslations(cues, translationsOf(state.cues));
+    state.cues = cues;
+    const extra = cues.filter((c) => c.text).length - lines.length;
+    setStatus(`Timing found${extra > 0 ? `, including ${extra} repeated line${extra > 1 ? 's' : ''} that the sheet lists only once` : ''}. Play it back to check – every time can be edited.`);
+  } else {
+    state.cues = wordsToCues(words);
+    $('lyricsText').value = state.cues.filter((c) => c.text).map((c) => c.text).join('\n');
+    setStatus('Lyrics written from the recording. Please proofread – sung words are often misheard.');
+  }
+  renderCues();
+}
 
 // ---------- Background ----------
 

@@ -173,3 +173,6 @@ body:not(.youtube) #ytHost { display: none; }
 #lyricsResults .result.best { border-color: #3fae7a; }
 #lyricsResults .result.best .meta::after { content: ' · best match'; color: #7fe0a8; }
 a { color: #8fb3ff; }
+label.field { display: block; font-size: 12.5px; color: var(--muted); margin: 8px 0; }
+label.field select, label.field input, label.field textarea { margin-top: 4px; }
+.muted.warn { color: #ffb4a8; }
