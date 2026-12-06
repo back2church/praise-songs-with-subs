@@ -3,9 +3,12 @@ import { THEMES, PALETTES, customPalette } from './backgrounds.js';
 import { drawFrame } from './renderer.js';
 import { loadLibrary, saveLibrary, newId, sortedSongs, mergeLibrary } from './library.js';
 import { initLive } from './live.js';
+import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
+import { cleanVideoTitle, rankLyrics, clearMatch } from './slides.js';
 
 const $ = (id) => document.getElementById(id);
-const media = $('media');
+const videoEl = $('media');
+let media = videoEl; // the audio/video file, or a YouTubeMedia with the same interface
 const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const stage = $('stage');
@@ -21,6 +24,7 @@ const state = {
   sections: [], // sections of the lyric sheet, for inserting repeats while tapping
   bgFile: null, // the file behind bgMedia (sent to the live screen window)
   songId: null, // library song shown in the editor (null = not saved yet)
+  youtube: null, // YouTubeMedia while the song comes from YouTube
 };
 
 // ---------- Settings (remembered between visits) ----------
@@ -127,9 +131,11 @@ function refresh() {
   $('leadValue').textContent = `${Number($('lead').value).toFixed(1)} s`;
   $('play').disabled = $('seek').disabled = !hasMedia || rec;
   $('tapSync').disabled = !hasMedia || !state.cues.length || rec || state.busy;
-  $('autoSync').disabled = !hasMedia || rec || state.busy || !!state.tap;
+  $('autoSync').disabled = !hasMedia || rec || state.busy || !!state.tap || !!state.youtube;
+  $('autoSync').title = state.youtube ? 'Not possible with YouTube: the browser cannot listen to a YouTube video. Use Tap along or “Find lyrics online”.' : '';
   $('present').disabled = !hasMedia || rec;
-  $('record').disabled = !hasMedia || !!state.tap || state.busy;
+  $('record').disabled = !hasMedia || !!state.tap || state.busy || !!state.youtube;
+  $('record').title = state.youtube ? 'Not possible with YouTube videos (they cannot be copied). Use “Present fullscreen”, or save subtitles (.srt).' : '';
   $('saveLrc').disabled = $('saveSrt').disabled = !hasTimed;
   $('tapSync').textContent = state.tap ? 'Stop tapping' : 'Tap along';
   $('tapSync').classList.toggle('active', !!state.tap);
@@ -151,6 +157,7 @@ $('mediaFile').addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
   stopTap();
+  useYouTube(null);
   state.file = file;
   $('mediaName').textContent = file.name;
   if (media.src) URL.revokeObjectURL(media.src);
@@ -158,18 +165,137 @@ $('mediaFile').addEventListener('change', (e) => {
   media.load();
 });
 
-media.addEventListener('loadedmetadata', () => {
-  state.hasVideo = media.videoWidth > 0;
-  $('seek').max = media.duration || 1;
-  const opt = [...$('theme').options].find((o) => o.value === 'source');
-  if (state.hasVideo && !opt) $('theme').add(new Option('Video from the song file', 'source'));
-  if (!state.hasVideo && opt) { if ($('theme').value === 'source') $('theme').value = 'aurora'; opt.remove(); }
+function bindMedia(m) {
+  m.addEventListener('loadedmetadata', () => {
+    state.hasVideo = m.videoWidth > 0 && !state.youtube;
+    $('seek').max = m.duration || 1;
+    const opt = [...$('theme').options].find((o) => o.value === 'source');
+    if (state.hasVideo && !opt) $('theme').add(new Option('Video from the song file', 'source'));
+    if (!state.hasVideo && opt) { if ($('theme').value === 'source') $('theme').value = 'aurora'; opt.remove(); }
+    refresh();
+  });
+  m.addEventListener('error', () => {
+    if (m.error?.message && state.youtube) setStatus(m.error.message, true);
+    else if (state.file) setStatus(`This browser cannot play “${state.file.name}”. Try MP3, M4A, WAV or MP4.`, true);
+  });
+  for (const ev of ['play', 'pause', 'ended']) m.addEventListener(ev, refresh);
+}
+bindMedia(videoEl);
+
+// ---------- YouTube ----------
+
+/** Switch the song source to a YouTube video (id), or back to files (null). */
+function useYouTube(id) {
+  if (state.youtube) {
+    state.youtube.destroy();
+    state.youtube = null;
+    $('ytHost').textContent = '';
+  }
+  document.body.classList.toggle('youtube', !!id);
+  if (!id) { media = videoEl; return null; }
+  if (!videoEl.paused) videoEl.pause();
+  const yt = new YouTubeMedia($('ytHost'), id);
+  bindMedia(yt);
+  state.youtube = yt;
+  media = yt;
+  return yt;
+}
+
+$('ytLoad').addEventListener('click', loadYouTubeLink);
+$('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadYouTubeLink(); });
+
+async function loadYouTubeLink() {
+  const id = parseYouTubeId($('ytUrl').value);
+  if (!id) return setStatus('That is not a YouTube link. Copy the address of the video, e.g. https://www.youtube.com/watch?v=…', true);
+  stopTap();
+  const yt = useYouTube(id);
+  state.file = { name: 'YouTube video', youtube: true };
+  $('mediaName').textContent = 'Choose audio or video file…';
+  setStatus('Loading the YouTube video…');
   refresh();
+  const [info] = await Promise.all([videoInfo(id), yt.ready.catch(() => null)]);
+  if (state.youtube !== yt || yt.error) return refresh();
+  state.file.name = info.title || 'YouTube video';
+  yt.info = info;
+  if (!$('title').value.trim() && info.title) $('title').value = cleanVideoTitle(info.title, info.author).track || info.title;
+  setStatus(`“${state.file.name}” loaded. Lyrics are shown over the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
+  refresh();
+  findLyrics({ auto: true });
+}
+
+// ---------- Lyrics from LRCLIB (free lyrics database) ----------
+
+const LRCLIB_CLIENT = 'PraiseSongsWithSubs/1.0 (https://github.com/back2church/praise-songs-with-subs)';
+
+function lyricsQuery() {
+  const info = state.youtube?.info;
+  if (info?.title) {
+    const { artist, track } = cleanVideoTitle(info.title, info.author);
+    return { q: `${artist} ${track}`.trim(), artist, track };
+  }
+  const track = $('title').value.trim();
+  return { q: track, artist: '', track };
+}
+
+/** Search LRCLIB; with auto, apply a clear match to an empty editor and otherwise just list the results. */
+async function findLyrics({ auto = false } = {}) {
+  const query = auto || !$('lyricsQuery').value.trim() ? lyricsQuery() : { q: $('lyricsQuery').value.trim(), artist: '', track: $('lyricsQuery').value.trim() };
+  if (!query.q) return setStatus('Type the song title (and artist) to search for lyrics.', true);
+  $('lyricsQuery').value = query.q;
+  $('lyricsFind').open = true;
+  const box = $('lyricsResults');
+  box.textContent = 'Searching…';
+  let results;
+  try {
+    const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(query.q)}`, { headers: { 'Lrclib-Client': LRCLIB_CLIENT } });
+    if (!res.ok) throw new Error(res.status === 429 ? 'too many searches, wait a minute' : `error ${res.status}`);
+    results = await res.json();
+  } catch (err) {
+    box.textContent = `The lyrics search is not reachable (${err.message}).`;
+    return;
+  }
+  const duration = state.file ? media.duration : 0;
+  const ranked = rankLyrics(results, { track: query.track, artist: query.artist, duration });
+  box.textContent = '';
+  if (!ranked.length) { box.textContent = 'Nothing found. Try fewer words, or the English title.'; return; }
+  const best = clearMatch(ranked, duration);
+  for (const r of ranked.slice(0, 8)) {
+    const b = document.createElement('button');
+    b.className = 'result' + (r === best ? ' best' : '');
+    const len = r.duration ? `${Math.floor(r.duration / 60)}:${String(Math.round(r.duration % 60)).padStart(2, '0')}` : '';
+    const diff = duration && r.duration ? Math.round(r.duration - duration) : null;
+    b.append(Object.assign(document.createElement('b'), { textContent: r.trackName }), ` – ${r.artistName}`,
+      Object.assign(document.createElement('span'), {
+        className: 'meta',
+        textContent: [len, r.syncedLyrics ? 'timed' : r.plainLyrics ? 'text only' : 'no lyrics', diff != null && Math.abs(diff) <= 2 ? 'same length' : diff != null ? `${diff > 0 ? '+' : ''}${diff} s` : ''].filter(Boolean).join(' · '),
+      }));
+    b.addEventListener('click', () => applyFound(r));
+    box.append(b);
+  }
+  if (auto && best && !$('lyricsText').value.trim()) applyFound(best, true);
+  else if (auto) setStatus('Lyrics search done – pick the right version under “Find lyrics online”.');
+}
+
+function applyFound(r, auto = false) {
+  const text = r.syncedLyrics || r.plainLyrics;
+  if (!text) return setStatus('This entry has no lyrics.', true);
+  if ($('lyricsText').value.trim() && !auto && !confirm('Replace the lyrics in the editor with this version?')) return;
+  $('lyricsText').value = text;
+  if (!$('title').value.trim()) $('title').value = r.trackName;
+  if (!$('subtitle').value.trim()) $('subtitle').value = r.artistName;
+  state.cues = []; // no "replace timing?" question: this is new lyrics
+  applyLyrics();
+  live.songChanged();
+  setStatus(r.syncedLyrics
+    ? `Timed lyrics for “${r.trackName}” applied${auto ? ' (exact match)' : ''}. If the video starts later or earlier than the recording, use “Shift all”. Lyrics: LRCLIB.`
+    : `Lyrics for “${r.trackName}” applied (text only – time them with Tap along). Lyrics: LRCLIB.`);
+}
+
+$('lyricsSearch').addEventListener('click', () => findLyrics());
+$('lyricsQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') findLyrics(); });
+$('lyricsFind').addEventListener('toggle', () => {
+  if ($('lyricsFind').open && !$('lyricsQuery').value.trim()) $('lyricsQuery').value = lyricsQuery().q;
 });
-media.addEventListener('error', () => {
-  if (state.file) setStatus(`This browser cannot play “${state.file.name}”. Try MP3, M4A, WAV or MP4.`, true);
-});
-for (const ev of ['play', 'pause', 'ended']) media.addEventListener(ev, refresh);
 
 function togglePlay() {
   if (!state.file || state.recorder) return;
@@ -669,8 +795,8 @@ function frame() {
     bgTime: performance.now() / 1000,
     cues: state.cues,
     lead,
-    ...look(),
-    title: $('title').value.trim(),
+    ...(state.youtube ? { ...look(), bg: { ...look().bg, transparent: true, media: null } } : look()),
+    title: state.youtube ? '' : $('title').value.trim(),
     subtitle: $('subtitle').value.trim(),
   });
 

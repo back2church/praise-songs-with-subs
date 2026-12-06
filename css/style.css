@@ -161,3 +161,15 @@ section > h2:not(:has(span)) { padding-left: 2px; }
 .slide.upnext { border-color: var(--accent); }
 .keys { margin-top: 10px; }
 @media (max-width: 1100px) { .live-body { grid-template-columns: 1fr; } }
+
+/* ----- YouTube ----- */
+#ytHost { position: absolute; inset: 0; }
+#ytHost iframe { width: 100%; height: 100%; border: 0; display: block; }
+body:not(.youtube) #ytHost { display: none; }
+#canvas { position: relative; z-index: 1; pointer-events: none; }
+#lyricsResults { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; font-size: 13px; }
+#lyricsResults .result { text-align: left; padding: 6px 8px; }
+#lyricsResults .result .meta { display: block; font-size: 11.5px; color: var(--muted); }
+#lyricsResults .result.best { border-color: #3fae7a; }
+#lyricsResults .result.best .meta::after { content: ' · best match'; color: #7fe0a8; }
+a { color: #8fb3ff; }

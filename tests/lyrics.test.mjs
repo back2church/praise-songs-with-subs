@@ -302,3 +302,15 @@ test('library load/save/merge', () => {
   assert.throws(() => mergeLibrary(lib, { nope: 1 }));
   assert.equal(saveLibrary(lib, { setItem() { throw new Error('quota'); } }), false);
 });
+
+import { parseYouTubeId } from '../js/youtube.js';
+
+test('parseYouTubeId', () => {
+  const id = 'dQw4w9WgXcQ';
+  for (const u of [id, `https://www.youtube.com/watch?v=${id}&t=30s`, `youtu.be/${id}?si=abc`, `https://youtube.com/shorts/${id}`,
+    `https://www.youtube-nocookie.com/embed/${id}`, `https://music.youtube.com/watch?v=${id}&list=x`, `https://m.youtube.com/live/${id}`]) {
+    assert.equal(parseYouTubeId(u), id, u);
+  }
+  assert.equal(parseYouTubeId('https://vimeo.com/123'), null);
+  assert.equal(parseYouTubeId('not a link'), null);
+});

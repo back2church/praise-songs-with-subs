@@ -224,6 +224,12 @@ function drawCover(ctx, W, H, media, t, animate) {
  * @param bg { theme, palette, color (for the plain theme), media?: HTMLImageElement|HTMLVideoElement, dim: 0..1 }
  */
 export function drawBackground(ctx, W, H, t, bg) {
+  if (bg.transparent) {
+    // Over a YouTube video: only darken it a little so the lyrics stay readable.
+    ctx.clearRect(0, 0, W, H);
+    if (bg.dim > 0) { ctx.fillStyle = `rgba(0,0,0,${bg.dim})`; ctx.fillRect(0, 0, W, H); }
+    return;
+  }
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
