@@ -133,6 +133,10 @@ Paste a YouTube link under **Song** → *Load*. The video plays with the lyrics 
 it and the app searches the lyrics automatically (see below). Time or fix lines with *Tap
 along*, ⏱ or *Shift all*; present with *Present fullscreen*.
 
+If the video distracts, scroll (or swipe) down on the lyrics, press **V** or click
+*Small video*: the lyrics fill the picture and the video moves to a small corner.
+YouTube does not allow hiding it completely while it plays.
+
 Limits (by YouTube's design and terms): nothing may cover the player, so the lyrics
 are shown below it (a full-screen lyric video needs your own audio or video file);
 the browser cannot listen to a YouTube

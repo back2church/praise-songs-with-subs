@@ -14,7 +14,6 @@ const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const stage = $('stage');
 const FULL_FRAME = [1920, 1080];
-const YT_BAND = [1920, 360]; // lower third of the stage
 
 const state = {
   cues: [],
@@ -196,8 +195,7 @@ function useYouTube(id) {
     $('ytHost').textContent = '';
   }
   document.body.classList.toggle('youtube', !!id);
-  // YouTube allows nothing in front of its player: the lyrics get their own band below it.
-  [canvas.width, canvas.height] = id ? YT_BAND : FULL_FRAME;
+  [canvas.width, canvas.height] = FULL_FRAME;
   if (!id) { media = videoEl; return null; }
   if (!videoEl.paused) videoEl.pause();
   const yt = new YouTubeMedia($('ytHost'), id);
@@ -660,6 +658,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     togglePlay();
   }
+  if (e.key.toLowerCase() === 'v' && state.youtube && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) $('ytSize').click();
 });
 
 // ---------- Auto-sync (speech recognition in the browser) ----------
@@ -775,6 +774,35 @@ stage.addEventListener('mousemove', () => {
 });
 stage.addEventListener('click', () => { if (document.fullscreenElement === stage) togglePlay(); });
 
+// ---------- Small YouTube video ----------
+// The player may not be covered or hidden while it plays, but it may be small.
+
+function setSmallVideo(small) {
+  document.body.classList.toggle('yt-small', small);
+  $('ytSize').textContent = small ? 'Large video' : 'Small video';
+  try { localStorage.setItem('psws-yt-small', small ? '1' : ''); } catch { /* storage unavailable */ }
+}
+$('ytSize').addEventListener('click', () => setSmallVideo(!document.body.classList.contains('yt-small')));
+let smallVideo = false;
+try { smallVideo = !!localStorage.getItem('psws-yt-small'); } catch { /* storage unavailable */ }
+setSmallVideo(smallVideo);
+
+// Scrolling (or swiping) down on the lyrics makes the video small, up makes it large again.
+stage.addEventListener('wheel', (e) => {
+  if (!state.youtube || Math.abs(e.deltaY) < 4) return;
+  e.preventDefault();
+  setSmallVideo(e.deltaY > 0);
+}, { passive: false });
+let swipeY = null;
+stage.addEventListener('touchstart', (e) => { swipeY = state.youtube ? e.touches[0].clientY : null; }, { passive: true });
+stage.addEventListener('touchmove', (e) => { if (swipeY != null) e.preventDefault(); }, { passive: false });
+stage.addEventListener('touchend', (e) => {
+  if (swipeY == null) return;
+  const moved = swipeY - e.changedTouches[0].clientY;
+  swipeY = null;
+  if (Math.abs(moved) > 30) setSmallVideo(moved > 0);
+});
+
 // ---------- Export ----------
 
 let audioGraph = null;
@@ -854,10 +882,22 @@ function look(forLive = false) {
   };
 }
 
-/** The look for the narrow band under a YouTube video: centred, with text sized for the full stage. */
-function bandLook() {
+/**
+ * The look beside a YouTube video. YouTube allows nothing in front of its player, so the lyrics
+ * stand in a band below it, or (small video) use the stage with the player in the corner.
+ */
+function youtubeLook() {
+  const small = document.body.classList.contains('yt-small');
+  const { clientWidth: w, clientHeight: h } = canvas;
+  const height = w ? Math.round((canvas.width * h) / w) : canvas.height;
+  if (Math.abs(canvas.height - height) > 2) canvas.height = height; // same shape as its box, so nothing is letterboxed
   const { bg, style } = look();
-  return { bg: { ...bg, media: state.bgMedia }, style: { ...style, position: 'center', scale: style.scale * 2.4 } };
+  const size = w < 600 ? 112 : small ? 84 : 67; // text height in canvas pixels, independent of the box height
+  const roomy = $('ytHost').offsetTop > h * 0.75; // enough space above the small player
+  return {
+    bg: { ...bg, media: state.bgMedia },
+    style: { ...style, position: !small ? 'center' : !roomy ? 'upper' : style.position === 'lower' ? 'center' : style.position, scale: (style.scale * size) / (canvas.height * 0.078) },
+  };
 }
 
 function frame() {
@@ -869,7 +909,7 @@ function frame() {
     bgTime: performance.now() / 1000,
     cues: state.cues,
     lead,
-    ...(state.youtube ? bandLook() : look()),
+    ...(state.youtube ? youtubeLook() : look()),
     title: state.youtube ? '' : $('title').value.trim(),
     subtitle: $('subtitle').value.trim(),
   });
