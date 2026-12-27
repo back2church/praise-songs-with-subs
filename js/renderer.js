@@ -58,22 +58,24 @@ function blockWidth(ctx, block) {
  * The box or glow behind the text.
  * @param parts [{ blk, y }] text blocks with the centre of each
  * @param back { kind: 'box'|'glow', size: 0..1 (how far out), strength: 0..1, color }
+ * @param room space above and below the text that a box may take at most
  */
-function paintBacking(ctx, W, H, parts, back, alpha) {
+function paintBacking(ctx, W, parts, back, alpha, room = Infinity) {
   if (!back || alpha <= 0.003 || !parts.length) return;
   const { size: reach, color } = back;
   const unit = parts[0].blk.size;
   ctx.save();
   if (back.kind === 'box') {
     ctx.globalAlpha = Math.min(1, alpha * back.strength);
-    // From a tight box to the whole picture.
-    const half = Math.max(...parts.map((p) => blockWidth(ctx, p.blk))) / 2 + unit * 0.35;
-    const top = Math.min(...parts.map((p) => p.y - p.blk.height / 2)) - unit * 0.2;
-    const bottom = Math.max(...parts.map((p) => p.y + p.blk.height / 2)) + unit * 0.2;
-    const x = Math.max(0, W / 2 - half) * (1 - reach);
-    const y = Math.max(0, top) * (1 - reach);
+    // Only around these lines, with rounded corners.
+    const pad = Math.min(boxPad(unit, reach), room);
+    const half = Math.min(W / 2 - unit * 0.1, Math.max(...parts.map((p) => blockWidth(ctx, p.blk))) / 2 + pad + unit * 0.2);
+    const top = Math.min(...parts.map((p) => p.y - p.blk.height / 2)) - pad;
+    const bottom = Math.max(...parts.map((p) => p.y + p.blk.height / 2)) + pad;
     ctx.fillStyle = color;
-    ctx.fillRect(x, y, W - 2 * x, bottom + (H - Math.min(H, bottom)) * reach - y);
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - half, top, half * 2, bottom - top, Math.min(unit * 0.4, (bottom - top) / 2));
+    ctx.fill();
   } else {
     ctx.globalAlpha = Math.min(1, alpha * Math.min(1, back.strength * 1.25));
     for (const { blk, y } of parts) {
@@ -83,6 +85,9 @@ function paintBacking(ctx, W, H, parts, back, alpha) {
   }
   ctx.restore();
 }
+
+/** Space between the text and the edge of its box. */
+const boxPad = (unit, reach) => unit * (0.08 + reach * 0.7);
 
 /** Blurred letters on their own canvas (a quarter of the size: soft anyway, and quick). */
 function glowOf(blk, W, reach, color, unit) {
@@ -168,7 +173,7 @@ const mainCentre = (blk, cy) => cy - (blk.height - blk.main.height) / 2;
 const translationY = (blk, mainY, scale = 1) => mainY + (blk.main.height / 2 + blk.gap + (blk.tr?.height || 0) / 2) * scale;
 
 function paintLineBacking(ctx, W, blk, mainY, alpha, colors) {
-  paintBacking(ctx, W, colors.H, [{ blk: blk.main, y: mainY }, ...(blk.tr ? [{ blk: blk.tr, y: translationY(blk, mainY) }] : [])], colors.back, alpha);
+  paintBacking(ctx, W, [{ blk: blk.main, y: mainY }, ...(blk.tr ? [{ blk: blk.tr, y: translationY(blk, mainY) }] : [])], colors.back, alpha, colors.room);
 }
 
 function paintLine(ctx, W, blk, mainY, alpha, scale, colors, trAlpha = 1, backing = true) {
@@ -182,8 +187,18 @@ function paintLine(ctx, W, blk, mainY, alpha, scale, colors, trAlpha = 1, backin
   }
 }
 
-const PREVIEW_SCALE = 0.6;
-const PREVIEW_ALPHA = 0.5;
+const HEX = /^#[0-9a-f]{6}$/i;
+/** Settings of the upcoming line; its size is relative to the line being sung. */
+const upcoming = (style) => ({
+  scale: Math.min(0.9, Math.max(0.2, Number(style.nextScale) || 0.6)),
+  alpha: clamp01(Number(style.nextAlpha ?? 0.5)),
+  color: HEX.test(style.nextColor || '') ? style.nextColor : HEX.test(style.color || '') ? style.color : '#ffffff',
+});
+/** Colour between two #rrggbb colours. */
+function mixColor(a, b, k) {
+  const part = (c, i) => parseInt(c.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return `#${[0, 1, 2].map((i) => Math.round(lerp(part(a, i), part(b, i), k)).toString(16).padStart(2, '0')).join('')}`;
+}
 const HANDOVER = 0.35; // seconds for the next line to move up into place
 const LONG_GAP = 15; // a line followed by a longer gap is taken off the screen by itself
 const ease = (x) => x * x * (3 - 2 * x);
@@ -212,29 +227,49 @@ const hasNextTime = (c) => !!(c && c.t != null);
  *   cues, lead,
  *   bg: { theme, palette, media, dim },
  *   style: { font, scale, position: 'upper'|'center'|'lower', showNext, singCue, caps, color, showTr, trColor, trScale,
- *     fill (as big as fits), backing: 'shadow'|'glow'|'box'|'none', backSize, backStrength, backColor },
- *   area: part of the height that text may fill (0..1, default 1),
+ *     nextScale, nextAlpha, nextColor (the upcoming line), fill (as big as fits), backing: 'shadow'|'glow'|'box'|'none', backSize, backStrength, backColor },
+ *   top: part of the height at the top that is taken by the YouTube player (0..1, default 0),
  *   title, subtitle
  * }
  */
 export function drawFrame(ctx, W, H, s) {
   drawBackground(ctx, W, H, s.bgTime, s.bg);
+  ctx.save();
+  ctx.translate(0, H * (s.top || 0));
+  drawLyrics(ctx, W, H * (1 - (s.top || 0)), s);
+  ctx.restore();
+}
 
+/** The text of a frame, in an area of W x H. */
+function drawLyrics(ctx, W, H, s) {
   const { cues, lead, style, time: t } = s;
   const size = H * 0.078 * style.scale;
   const fill = !!style.fill;
-  const FH = fill ? H * (s.area || 1) : H; // filled text uses the free height, with a strip for the next line
-  const cy = fill ? FH * 0.42 : { upper: H * 0.3, lower: H * 0.68 }[style.position] ?? H * 0.5;
   const gap = size * 0.35;
   const tx = (text) => (style.caps ? text.toLocaleUpperCase() : text);
-  const hex = (c, d) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : d);
-  const colors = { main: hex(style.color, '#ffffff'), tr: hex(style.trColor, '#b8c7e0'), H, back: backingOf(style), shadow: (style.backing || 'shadow') === 'shadow' };
+  const hex = (c, d) => (HEX.test(c || '') ? c : d);
+  const coming = upcoming(style);
+  const back = backingOf(style);
+  // Filled text leaves a strip for the upcoming line; a box must not reach into it.
+  const colors = { main: hex(style.color, '#ffffff'), tr: hex(style.trColor, '#b8c7e0'), back, room: fill ? H * (0.105 - coming.scale * 0.1) : Infinity, shadow: (style.backing || 'shadow') === 'shadow' };
   const color = colors.main;
-  const block = (cue) => lineLayout(ctx, W, FH, cue, { fill, size, font: style.font, tx, showTr: style.showTr !== false, trScale: Number(style.trScale) || 0.6 });
+  const block = (cue) => lineLayout(ctx, W, H, cue, { fill, size, font: style.font, tx, showTr: style.showTr !== false, trScale: Number(style.trScale) || 0.6 });
   const paint = (c, w, blk, y, alpha, scale = 1) => paintBlock(c, w, blk, y, alpha, scale, color);
   // The next line is previewed below the whole current block (text and translation), without its own translation.
-  const previewScale = (own) => (fill ? Math.min(PREVIEW_SCALE, (FH * 0.12) / own.main.height) : PREVIEW_SCALE);
-  const previewY = (above, own) => fill ? FH * 0.9 : cy + above.height / 2 + gap + (own.main.height * PREVIEW_SCALE) / 2;
+  const previewScale = (own) => (fill ? Math.min(1, (H * 0.2) / own.main.height) : 1) * coming.scale;
+  const below = gap + (back?.kind === 'box' ? boxPad(size, back.size) : 0);
+  /** Centre of a line with its translation. The upcoming line below it stays inside the picture. */
+  const centre = (blk, at) => {
+    if (fill) return H * 0.42;
+    const after = hasText(cues[at + 1]) ? layout(ctx, W, H, tx(cues[at + 1].text), { size, font: style.font }).height : 0;
+    const edge = H * 0.04;
+    const highest = edge + blk.height / 2;
+    const lowest = Math.max(highest, H - edge - blk.height / 2 - (after && below + after * coming.scale));
+    // Below a YouTube video there is less room: use all of it, from right under the video to the bottom.
+    if (s.top) return { upper: highest, lower: lowest }[style.position] ?? (highest + lowest) / 2;
+    return Math.min(lowest, Math.max(highest, { upper: H * 0.3, lower: H * 0.68 }[style.position] ?? H * 0.5));
+  };
+  const previewY = (above, at, own) => (fill ? H * 0.9 : centre(above, at) + above.height / 2 + below + (own.main.height * coming.scale) / 2);
 
   const i = activeIndex(cues, t);
   const cur = cues[i], prev = cues[i - 1], next = cues[i + 1];
@@ -270,15 +305,15 @@ export function drawFrame(ctx, W, H, s) {
       // The outgoing translation leaves first and the whole block moves up by its own height,
       // so it never crosses the incoming line.
       // Both boxes or glows are full halfway through, so the picture behind never flashes up.
-      paintLineBacking(ctx, W, prevBlock, mainCentre(prevBlock, cy), Math.min(1, 2 * (1 - k)), colors);
-      paintLineBacking(ctx, W, curBlock, mainCentre(curBlock, cy), alpha * Math.min(1, 2 * k), colors);
-      paintLine(ctx, W, prevBlock, mainCentre(prevBlock, cy) - k * (size * 0.9 + prevBlock.height - prevBlock.main.height), 1 - k, 1, colors, clamp01(1 - 3 * k), false);
-      paintLine(ctx, W, curBlock, lerp(previewY(prevBlock, curBlock), mainCentre(curBlock, cy), k),
-        alpha * lerp(PREVIEW_ALPHA, 1, k), lerp(previewScale(curBlock), 1, k), colors, k, false);
+      paintLineBacking(ctx, W, prevBlock, mainCentre(prevBlock, centre(prevBlock, i - 1)), Math.min(1, 2 * (1 - k)), colors);
+      paintLineBacking(ctx, W, curBlock, mainCentre(curBlock, centre(curBlock, i)), alpha * Math.min(1, 2 * k), colors);
+      paintLine(ctx, W, prevBlock, mainCentre(prevBlock, centre(prevBlock, i - 1)) - k * (size * 0.9 + prevBlock.height - prevBlock.main.height), 1 - k, 1, colors, clamp01(1 - 3 * k), false);
+      paintLine(ctx, W, curBlock, lerp(previewY(prevBlock, i - 1, curBlock), mainCentre(curBlock, centre(curBlock, i)), k),
+        alpha * lerp(coming.alpha, 1, k), lerp(previewScale(curBlock), 1, k), { ...colors, main: mixColor(coming.color, colors.main, k) }, k, false);
     } else {
       // Arrived on an empty screen (it was announced in place): brighten when it is sung.
       const sung = style.singCue && lead > 0 ? clamp01(age / 0.3) : 1;
-      paintLine(ctx, W, curBlock, mainCentre(curBlock, cy), alpha * (lead > 0 ? lerp(0.7, 1, sung) : clamp01(age / 0.3)), 1, colors);
+      paintLine(ctx, W, curBlock, mainCentre(curBlock, centre(curBlock, i)), alpha * (lead > 0 ? lerp(0.7, 1, sung) : clamp01(age / 0.3)), 1, colors);
     }
   }
 
@@ -290,11 +325,11 @@ export function drawFrame(ctx, W, H, s) {
       const a = style.showNext ? clamp01((t - cur.t) / 0.4) : clamp01((window - until) / 0.35);
       if (until <= window) {
         const nb = block(next);
-        paintLine(ctx, W, nb, previewY(curBlock, nb), a * PREVIEW_ALPHA, Math.min(0.9, previewScale(nb)), colors, 0);
+        paintLine(ctx, W, nb, previewY(curBlock, i, nb), a * coming.alpha, previewScale(nb), { ...colors, main: coming.color }, 0);
       }
     } else if (until <= lead) {
       const nb = block(next);
-      paintLine(ctx, W, nb, mainCentre(nb, cy), clamp01((lead - until) / 0.35) * (style.singCue ? 0.7 : 1), 1, colors);
+      paintLine(ctx, W, nb, mainCentre(nb, centre(nb, i + 1)), clamp01((lead - until) / 0.35) * (style.singCue ? 0.7 : 1), 1, colors);
     }
   }
 }
@@ -349,6 +384,7 @@ export function drawSlide(ctx, W, H, s) {
   const hex = (c, d) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : d);
   const colors = { main: hex(style.color, '#ffffff'), tr: hex(style.trColor, '#b8c7e0') };
   const back = backingOf(style);
+  const coming = upcoming(style);
   const shadow = (style.backing || 'shadow') === 'shadow';
   const cy = style.fill ? H * (s.nextLine ? 0.44 : 0.5) : { upper: H * 0.3, lower: H * 0.72 }[style.position] ?? H * 0.5;
   const paintSlide = (slide, alpha, backAlpha = alpha) => {
@@ -361,7 +397,7 @@ export function drawSlide(ctx, W, H, s) {
       y += it.blk.height;
       return { ...it, y: y - it.blk.height / 2 };
     });
-    paintBacking(ctx, W, H, parts, back, backAlpha);
+    paintBacking(ctx, W, parts, back, backAlpha);
     for (const p of parts) paintBlock(ctx, W, p.blk, p.y, alpha, 1, p.tr ? colors.tr : colors.main, shadow);
   };
   if (!s.clear) {
@@ -370,8 +406,8 @@ export function drawSlide(ctx, W, H, s) {
     paintSlide(s.prev, 1 - mix, both ? Math.min(1, 2 * (1 - mix)) : 1 - mix);
     paintSlide(s.slide, mix, both ? Math.min(1, 2 * mix) : mix);
     if (s.nextLine) {
-      const blk = layout(ctx, W, H, style.caps ? s.nextLine.toLocaleUpperCase() : s.nextLine, { size: H * 0.032, font: style.font, weight: 500, maxLines: 1 });
-      paintBlock(ctx, W, blk, H * 0.94, 0.45 * mix, 1, colors.main);
+      const blk = layout(ctx, W, H, style.caps ? s.nextLine.toLocaleUpperCase() : s.nextLine, { size: H * 0.053 * coming.scale, font: style.font, weight: 500, maxLines: 1 });
+      paintBlock(ctx, W, blk, H * 0.94, coming.alpha * mix, 1, coming.color);
     }
   }
   if (s.black > 0) {

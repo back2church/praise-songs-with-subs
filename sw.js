@@ -34,6 +34,7 @@ const APP_FILES = [
   "js/aiserver.js",
   "js/app.js",
   "js/backgrounds.js",
+  "js/correct.js",
   "js/library.js",
   "js/live.js",
   "js/lyrics.js",

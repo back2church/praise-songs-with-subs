@@ -33,6 +33,7 @@
         <button id="songSave">Save song</button>
         <button id="songNew">New song</button>
       </div>
+      <p class="muted">Songs are kept in this browser on this device only. Make a backup now and then with “Export all” below.</p>
       <details>
         <summary>Versions, import and sharing</summary>
         <div class="row">
@@ -65,7 +66,11 @@
         <input type="url" id="ytUrl" placeholder="…or paste a YouTube link" aria-label="YouTube link">
         <button id="ytLoad" class="narrow">Load</button>
       </div>
-      <p class="muted video-only">Video distracting? Scroll down on the lyrics to make it small. <a href="https://www.youtube.com/signin" target="_blank" rel="noopener">Sign in to YouTube</a></p>
+      <p class="muted video-only">Video distracting? Scroll down on the lyrics to make it smaller.</p>
+      <details class="video-only">
+        <summary>YouTube account</summary>
+        <p class="muted">Videos play without signing in. YouTube’s sign-in always opens in its own tab: <a id="ytSignIn" href="https://www.youtube.com/signin" target="_blank" rel="noopener">sign in there</a>, then come back here and the video loads again. Whether Premium (no ads) also works here depends on your browser: many block it.</p>
+      </details>
       <div class="row">
         <input type="text" id="title" placeholder="Song title (optional)">
       </div>
@@ -80,6 +85,15 @@
       <div class="row">
         <label class="btn">Load file<input type="file" id="lyricsFile" accept=".txt,.lrc,.srt,.vtt,text/plain" hidden></label>
         <button id="applyLyrics" class="primary">Use these lyrics</button>
+      </div>
+      <div class="row"><button id="fixText">Correct spelling and capitals</button></div>
+      <div id="fixBox" hidden>
+        <p class="muted">Untick what should stay as it is.</p>
+        <ol id="fixList"></ol>
+        <div class="row">
+          <button id="fixCancel">Cancel</button>
+          <button id="fixApply" class="primary">Correct</button>
+        </div>
       </div>
       <details id="lyricsFind">
         <summary>Find lyrics online</summary>
@@ -103,7 +117,7 @@
           </select>
           <button id="trAuto">Translate (AI draft)</button>
         </div>
-        <p class="muted">Runs in this browser; the first time it downloads a model of about 106 MB per direction. A draft only – please correct it, e.g. capitalise names of GOD.</p>
+        <p class="muted">Runs in this browser; the first time it downloads a model of about 106 MB per direction. A draft only – please read it through.</p>
         <textarea id="trText" rows="7" placeholder="Paste the translation with the same structure as the lyrics: one line per line, the same section labels (Chorus, Verse 2 …).&#10;&#10;It is matched line by line and shown below each line. Timing is kept.&#10;&#10;Or write it on the same line in the lyrics: Öffne die Himmel // Open the heavens"></textarea>
         <p id="trInfo" class="muted"></p>
       </details>
@@ -114,7 +128,9 @@
       <div class="row">
         <button id="tapSync" disabled>Tap along</button>
         <button id="autoSync" disabled>Auto-sync (AI)</button>
+        <input type="file" id="syncFile" accept="audio/*,video/*" hidden>
       </div>
+      <p class="muted yt-only">Auto-sync cannot listen to YouTube, so it asks for a sound file of the same song; the video stays. No file? Use “Tap along”.</p>
       <details>
         <summary>Auto-sync options</summary>
         <div class="grid">
@@ -183,7 +199,6 @@
             <option value="6">6</option>
           </select>
         </label>
-        <label class="check"><input type="checkbox" id="nextOnScreen"> Show next line small at the bottom</label>
       </div>
       <div class="grid">
         <label>Background
@@ -256,6 +271,25 @@
         <label class="btn">Own background image / video<input type="file" id="bgFile" accept="image/*,video/*" hidden></label>
         <button id="bgClear" hidden>Remove</button>
       </div>
+      <details id="nextOptions">
+        <summary>Upcoming line</summary>
+        <label class="slider video-only">Appears ahead by <b id="leadValue">1.5 s</b>
+          <input type="range" id="lead" min="0" max="3" step="0.1" value="1.5">
+        </label>
+        <label class="check video-only"><input type="checkbox" id="showNext"> Always show it</label>
+        <label class="check live-only"><input type="checkbox" id="nextOnScreen"> Show it small at the bottom</label>
+        <label class="slider">Visibility (left = more transparent)
+          <input type="range" id="nextAlpha" min="0.1" max="1" step="0.05" value="0.5">
+        </label>
+        <div class="grid">
+          <label class="slider">Size
+            <input type="range" id="nextScale" min="0.3" max="0.9" step="0.05" value="0.6">
+          </label>
+          <label>Colour
+            <input type="color" id="nextColor" value="#ffffff">
+          </label>
+        </div>
+      </details>
       <details>
         <summary>More options</summary>
       <div class="row">
@@ -263,9 +297,6 @@
         <button id="templateSave" class="narrow">Save as…</button>
         <button id="templateDelete" class="narrow" disabled>Delete</button>
       </div>
-      <label class="slider video-only">Next line appears ahead by <b id="leadValue">1.5 s</b>
-        <input type="range" id="lead" min="0" max="3" step="0.1" value="1.5">
-      </label>
       <div class="grid">
         <label>Text colour
           <input type="color" id="textColor" value="#ffffff">
@@ -287,7 +318,6 @@
         <input type="range" id="dim" min="0" max="0.7" step="0.05" value="0.2">
       </label>
       <label class="check video-only"><input type="checkbox" id="singCue" checked> After a break: brighten line when it is sung</label>
-      <label class="check video-only"><input type="checkbox" id="showNext"> Always show the next line</label>
       </details>
     </details>
 
@@ -395,13 +425,14 @@
           <button id="startYt">Use a YouTube link</button>
         </div>
       </div>
+      <div id="stageTools" class="yt-only"><label class="yt-size">Video size <input type="range" data-video-size min="0" max="1" step="0.01"></label></div>
       <button id="presentClose" aria-label="Leave full screen" hidden>Close</button>
     </div>
     <div id="transport">
       <button id="play" disabled aria-label="Play / pause">▶</button>
       <input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled>
       <span id="clock">0:00 / 0:00</span>
-      <button id="ytSize" title="Make the YouTube video small or large (V, or scroll on the lyrics)">Small video</button>
+      <label class="yt-size yt-only" title="Or scroll on the lyrics, or press + and −. V switches to the smallest size and back.">Video size <input type="range" data-video-size min="0" max="1" step="0.01"></label>
       <button id="present" class="primary" disabled>Full screen</button>
     </div>
   </main>

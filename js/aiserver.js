@@ -80,7 +80,8 @@ export function parseLines(text, n) {
   return t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 }
 
-export const DEFAULT_STYLE = 'Natural, reverent and singable where possible. Keep names and titles of God as written in the original (e.g. LORD, JESUS). Capitalise pronouns that refer to God (He, Him, His, You, Your – in German Du, Dich, Dir, Dein).';
+export const HOUSE_RULES = 'Write all names of GOD in capitals (GOD, LORD, JESUS, CHRIST – in German GOTT, HERR, JESUS, CHRISTUS). Capitalise titles of GOD (King, Father, Saviour, Holy Spirit – in German also Heiliger Geist) and pronouns that refer to GOD (He, Him, His, You, Your – in German Er, Ihn, Ihm, Sein, Du, Dich, Dir, Dein), but not pronouns that refer to people. Write German in Swiss spelling: ss instead of ß, quotation marks « ».';
+export const DEFAULT_STYLE = `Natural, reverent and singable where possible. ${HOUSE_RULES}`;
 
 export function translationMessages(lines, from, to, style = DEFAULT_STYLE) {
   return [
@@ -94,20 +95,38 @@ export function translationMessages(lines, from, to, style = DEFAULT_STYLE) {
   ];
 }
 
-/** Translate lyric lines with the server, in batches; each batch must come back with the same number of lines. */
-export async function translateLines(cfg, lines, { from, to, style, onProgress = () => {} } = {}) {
+export function correctionMessages(lines) {
+  return [
+    {
+      role: 'system',
+      content: 'You proofread German and English worship song lyrics. Correct only spelling, grammar and capital letters; never change the wording, the language or the order of words. '
+        + `${HOUSE_RULES} `
+        + `Answer only with JSON of the form {"lines": ["…", …]} containing exactly ${lines.length} strings – one per input line, never merged or split, unchanged lines included, no notes.`,
+    },
+    { role: 'user', content: JSON.stringify({ lines }) },
+  ];
+}
+
+/** Translate lyric lines with the server. */
+export const translateLines = (cfg, lines, { from, to, style, onProgress } = {}) => askLines(cfg, lines, (batch) => translationMessages(batch, from, to, style), onProgress);
+
+/** Proofread lyric lines with the server. */
+export const proofreadLines = (cfg, lines, { onProgress } = {}) => askLines(cfg, lines, correctionMessages, onProgress);
+
+/** Send lines in batches; each batch must come back with the same number of lines. */
+async function askLines(cfg, lines, messages, onProgress = () => {}) {
   const out = [];
   const schema = { type: 'object', properties: { lines: { type: 'array', items: { type: 'string' } } }, required: ['lines'], additionalProperties: false };
   for (let i = 0; i < lines.length; i += 30) {
     const batch = lines.slice(i, i + 30);
     onProgress(i, lines.length);
-    let got = parseLines(await chat(cfg, translationMessages(batch, from, to, style), { schema }), batch.length);
+    let got = parseLines(await chat(cfg, messages(batch), { schema }), batch.length);
     if (got.length !== batch.length) {
-      // One more try, then line by line – a missing line would shift all following translations.
-      got = parseLines(await chat(cfg, translationMessages(batch, from, to, style), { schema }), batch.length);
+      // One more try, then line by line – a missing line would shift all following lines.
+      got = parseLines(await chat(cfg, messages(batch), { schema }), batch.length);
       if (got.length !== batch.length) {
         got = [];
-        for (const line of batch) got.push(parseLines(await chat(cfg, translationMessages([line], from, to, style), { schema }), 1)[0] || '');
+        for (const line of batch) got.push(parseLines(await chat(cfg, messages([line]), { schema }), 1)[0] || '');
       }
     }
     out.push(...got);

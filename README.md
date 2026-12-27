@@ -39,7 +39,9 @@ The steps open one at a time. On a phone, buttons replace the keys for tapping.
    of your own, text colour, font (12 free fonts built in), ALL CAPS, size and
    position (upper third, centre, lower third).
    **Fill the screen** makes each line as big as fits. **Behind the text** adds a glow or a
-   box; the slider lets the glow reach further out, or the box grow to the whole picture.
+   rounded box around the line being sung and its translation; the slider lets the glow
+   reach further out, or gives the box more space inside. **Upcoming line** sets how early the
+   next line appears, its visibility, size and colour.
    Save any look as a named **template** (kept in this browser) and re-apply it later.
 5. **Full screen** (below the picture) to present, or **Save as a file**: export a video file
    (MP4 where the browser supports it, otherwise WebM; recorded in real time).
@@ -70,6 +72,19 @@ Lyric sheets usually print the chorus once. Two ways to get the repeats:
 
 - **Auto-sync** finds repeats by itself: when the singer returns to lines that the
   sheet lists only once, those lines are added again at the right time.
+
+### Spelling and capitals
+
+**Correct spelling and capitals** (under the lyrics) lists every line that would change, in the
+lyrics, the translation and the timed lines; untick what should stay. The timing is kept.
+
+- Names of GOD in capitals: GOD, LORD, JESUS, CHRIST; GOTT, HERR, JESUS, CHRISTUS.
+- Titles and pronouns for GOD with a capital: King, Saviour, Holy Spirit, You, He; Du, Dein, Er, Sein.
+  Lines where such a word could also mean a person are marked *Please check*.
+- German in Swiss spelling: ss instead of ß, « » instead of „ “.
+
+These are fixed rules for words, not a grammar check. With your own AI server (see below) spelling
+and grammar are proofread as well.
 
 ### Translations
 
@@ -122,13 +137,14 @@ disappear.
    slide. Presentation clickers work, also when pressed on the screen window.
    At the end of a song **Next** continues with the next song of the service.
 
-The operator view shows *On screen now* (red) and *Next*. *Show next line small at
-the bottom* (Look) also gives the congregation a hint of the next line.
+The operator view shows *On screen now* (red) and *Next*. *Show it small at
+the bottom* (Look → Upcoming line) also gives the congregation a hint of the next line.
 
 ## Song library
 
-Songs (lyrics, translation, timing) are saved in this browser and saved again
-automatically while you edit. Search them by title, author or words.
+Songs (lyrics, translation, timing, YouTube link) are saved in this browser and saved again
+automatically while you edit. Every browser and device has its own songs, and deleting the
+browser's website data deletes them: use *Export all* as a backup and to move them. Search them by title, author or words.
 
 **Versions.** Open a song, open *Versions, import and sharing* and click *New version* (e.g. *Acoustic*,
 *Deutsch*). Versions are listed as `Title (version)`.
@@ -158,15 +174,17 @@ Paste a YouTube link under **Song** → *Load*. The video plays with the lyrics 
 it and the app searches the lyrics automatically (see below). Time or fix lines with *Tap
 along*, ⏱ or *Shift all*; present with *Full screen*.
 
-If the video distracts, scroll (or swipe) down on the lyrics, press **V** or click
-*Small video*: the lyrics fill the picture and the video moves to a small corner.
-YouTube does not allow hiding it completely while it plays.
+The video stands at the top in the middle. **Video size** (below the picture; in full screen it
+appears at the bottom while the mouse moves) makes it smaller or larger, and so does scrolling or
+swiping on the lyrics, or **+** and **−**. **V** switches to the smallest size (200 × 200 px, the
+least YouTube allows) and back. The lyrics use all the space below it, and *Text position* places
+them there. YouTube does not allow hiding the video completely while it plays.
 
 Limits (by YouTube's design and terms): nothing may cover the player, so the lyrics
-are shown below it (a full-screen lyric video needs your own audio or video file);
-the browser cannot listen to a YouTube
-video, so *Auto-sync* is off, and a video file cannot be exported. Subtitles
-(`.srt`) can be saved. Some owners do not allow their videos to be embedded.
+are shown below it (a full-screen lyric video needs your own audio or video file), and a video
+file cannot be exported. Subtitles (`.srt`) can be saved. Some owners do not allow their videos
+to be embedded. The browser cannot listen to a YouTube video: *Auto-sync* asks for a sound file
+of the same song and uses it only to find the times.
 
 ## Find lyrics online
 
@@ -265,6 +283,7 @@ GitHub Pages (`https://<owner>.github.io/praise-songs-with-subs/`). If the first
 | `js/live.js`, `js/slideview.js`, `output.html` | Live operator view and projector window (BroadcastChannel) |
 | `js/library.js` | Song library, versions, search and service order (localStorage) |
 | `js/songs.js` | Import and export of SongSelect, ChordPro and OpenLyrics files |
+| `js/correct.js` | Rules for spelling and capitals |
 | `js/youtube.js` | YouTube player wrapped like a media element |
 | `js/aiserver.js` | Own AI server (OpenAI-compatible API) |
 | `sw.js`, `manifest.webmanifest` | Offline cache and app install |

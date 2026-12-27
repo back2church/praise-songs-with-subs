@@ -39,6 +39,8 @@ export function segmentsToCues(segments, gap = GAP_BLANK, pad = 0.5) {
 const SECTION_WORDS = 'pre[- ]?chorus|chorus|refrain|verse|vers|strophe|bridge|brücke|intro|outro|tag|ending|interlude|instrumental|zwischenspiel|coda|hook';
 const TIMES = String.raw`(?:[(\[]\s*)?(?:x\s*(\d+)|(\d+)\s*x)(?:\s*[)\]])?`;
 const SECTION_RE = new RegExp(String.raw`^(?:\[\s*([^\]]+?)\s*\]|((?:${SECTION_WORDS})\s*\d*))\s*:?\s*(?:${TIMES})?$`, 'i');
+/** Is this line a section label ("Chorus", "[Verse 2]")? */
+export const isLabel = (line) => SECTION_RE.test(String(line).trim());
 const LINE_TIMES_RE = new RegExp(String.raw`\s+${TIMES}$`, 'i');
 const times = (a, b) => Math.min(8, Math.max(1, Number(a || b || 1)));
 
@@ -265,15 +267,18 @@ export function applyTranslations(cues, map) {
   return matched;
 }
 
-/** Guess whether a lyric sheet is German or English (for the translation direction). */
-export function guessLanguage(text) {
+/** Above 0: German, below 0: English. */
+export function languageScore(text) {
   const words = String(text).toLowerCase().match(/\p{L}+/gu) || [];
   const de = new Set('und der die das ich du er wir ihr ist bin nicht mit dein mein sein dich mich dir mir zu auf für ein eine den dem herr gott jesus vater geist alle wie wenn denn auch noch nur so'.split(' '));
   const en = new Set('and the i you he we is are am not with your my his me to on for a an lord god jesus father spirit all how when for also just so of in'.split(' '));
   let d = 0, e = 0;
   for (const w of words) { if (de.has(w)) d++; if (en.has(w)) e++; if (/[äöüß]/.test(w)) d += 2; }
-  return d > e ? 'de' : 'en';
+  return d - e;
 }
+
+/** Guess whether a lyric sheet is German or English (for the translation direction). */
+export const guessLanguage = (text) => (languageScore(text) > 0 ? 'de' : 'en');
 
 /**
  * Prepare a lyric sheet for machine translation. Returns the unique lines to translate and a
