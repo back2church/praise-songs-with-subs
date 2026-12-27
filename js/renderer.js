@@ -12,14 +12,115 @@ function layout(ctx, W, H, text, { size, font, weight = 600, maxLines = 3 }) {
   for (;;) {
     ctx.font = `${weight} ${size}px ${font}`;
     lines = wrapText(text, (w) => ctx.measureText(w).width, W * 0.8);
-    if (lines.length <= maxLines || size < H * 0.03) break;
+    if ((lines.length <= maxLines && lines.length * size * 1.25 <= H * 0.5) || size < H * 0.03) break;
     size *= 0.9;
   }
   return { lines, size, font: ctx.font, lh: size * 1.25, height: lines.length * size * 1.25 };
 }
 
+/** Remember the last results of a slow calculation (sizes and glows are the same in every frame of a line). */
+function remember(cache, key, make, limit = 24) {
+  if (cache.has(key)) return cache.get(key);
+  if (cache.size >= limit) cache.delete(cache.keys().next().value);
+  const value = make();
+  cache.set(key, value);
+  return value;
+}
+const fits = new Map();
+const glows = new Map();
+
+/** Wrap at exactly this size; null if it does not fit the width. */
+function layoutAt(ctx, maxW, text, { size, font, weight = 600 }) {
+  ctx.font = `${weight} ${size}px ${font}`;
+  const lines = wrapText(text, (w) => ctx.measureText(w).width, maxW);
+  if (lines.some((l) => ctx.measureText(l).width > maxW)) return null;
+  return { lines, size, font: ctx.font, lh: size * 1.12, height: lines.length * size * 1.12 };
+}
+
+/** The largest size from `from` downwards for which make(size) returns something no higher than maxH. */
+function largest(from, to, maxH, make) {
+  let last = null;
+  for (let size = from; ; size *= 0.94) {
+    last = make(size) || last;
+    if ((last && last.height <= maxH) || size < to) return last;
+  }
+}
+/** Changes when a web font has finished loading, so that sizes are measured again. */
+const fontMark = (ctx, font) => { ctx.font = `600 100px ${font}`; return ctx.measureText('Wgm').width; };
+
+/** Width of the widest line of a painted block. */
+function blockWidth(ctx, block) {
+  ctx.font = block.font;
+  return Math.max(0, ...block.lines.map((l) => ctx.measureText(l).width));
+}
+
+/**
+ * The box or glow behind the text.
+ * @param parts [{ blk, y }] text blocks with the centre of each
+ * @param back { kind: 'box'|'glow', size: 0..1 (how far out), strength: 0..1, color }
+ */
+function paintBacking(ctx, W, H, parts, back, alpha) {
+  if (!back || alpha <= 0.003 || !parts.length) return;
+  const { size: reach, color } = back;
+  const unit = parts[0].blk.size;
+  ctx.save();
+  if (back.kind === 'box') {
+    ctx.globalAlpha = Math.min(1, alpha * back.strength);
+    // From a tight box to the whole picture.
+    const half = Math.max(...parts.map((p) => blockWidth(ctx, p.blk))) / 2 + unit * 0.35;
+    const top = Math.min(...parts.map((p) => p.y - p.blk.height / 2)) - unit * 0.2;
+    const bottom = Math.max(...parts.map((p) => p.y + p.blk.height / 2)) + unit * 0.2;
+    const x = Math.max(0, W / 2 - half) * (1 - reach);
+    const y = Math.max(0, top) * (1 - reach);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, W - 2 * x, bottom + (H - Math.min(H, bottom)) * reach - y);
+  } else {
+    ctx.globalAlpha = Math.min(1, alpha * Math.min(1, back.strength * 1.25));
+    for (const { blk, y } of parts) {
+      const g = glowOf(blk, W, reach, color, unit);
+      ctx.drawImage(g.canvas, 0, y - g.h / 2, W, g.h);
+    }
+  }
+  ctx.restore();
+}
+
+/** Blurred letters on their own canvas (a quarter of the size: soft anyway, and quick). */
+function glowOf(blk, W, reach, color, unit) {
+  const key = [W, blk.font, blk.lines.join('\n'), reach, color, unit].join('|');
+  return remember(glows, key, () => {
+    const q = 0.25;
+    const thick = unit * (0.06 + reach * 1.1);
+    const blur = unit * (0.3 + reach * 1.3);
+    const h = blk.height + 2 * thick + 4 * blur;
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(W * q);
+    c.height = Math.ceil(h * q);
+    const g = c.getContext('2d');
+    // Only the shadow is wanted: the letters themselves are drawn outside the canvas.
+    const away = c.width * 3;
+    g.shadowColor = color;
+    g.shadowBlur = blur * q;
+    g.shadowOffsetX = away;
+    g.scale(q, q);
+    g.font = blk.font;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    g.lineWidth = thick * 2;
+    for (let pass = 0; pass < 3; pass++) {
+      blk.lines.forEach((l, i) => g.strokeText(l, W / 2 - away / q, h / 2 + (i + 0.5) * blk.lh - blk.height / 2));
+    }
+    return { canvas: c, h };
+  }, 12);
+}
+
+/** Style settings -> what paintBacking needs, or null for the plain shadow / nothing. */
+const backingOf = (style) => (style.backing === 'box' || style.backing === 'glow'
+  ? { kind: style.backing, size: clamp01(Number(style.backSize) || 0), strength: clamp01(Number(style.backStrength ?? 0.8)), color: /^#[0-9a-f]{6}$/i.test(style.backColor || '') ? style.backColor : '#000000' }
+  : null);
+
 /** Paint a layout centred on (W/2, cy), optionally scaled down (so previews wrap exactly like the full line). */
-function paintBlock(ctx, W, block, cy, alpha, scale = 1, color = '#ffffff') {
+function paintBlock(ctx, W, block, cy, alpha, scale = 1, color = '#ffffff', shadow = true) {
   if (alpha <= 0.003) return;
   ctx.save();
   ctx.translate(W / 2, cy);
@@ -29,7 +130,7 @@ function paintBlock(ctx, W, block, cy, alpha, scale = 1, color = '#ffffff') {
   ctx.textBaseline = 'middle';
   const n = parseInt(color.slice(1), 16);
   const [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255];
-  if (0.299 * r + 0.587 * g + 0.114 * b > 110) { // soft shadow keeps light text readable
+  if (shadow && 0.299 * r + 0.587 * g + 0.114 * b > 110) { // soft shadow keeps light text readable
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
     ctx.shadowBlur = block.size * 0.22 * scale;
     ctx.shadowOffsetY = block.size * 0.04 * scale;
@@ -45,6 +146,16 @@ function paintBlock(ctx, W, block, cy, alpha, scale = 1, color = '#ffffff') {
  * faded in or out without the main text moving.
  */
 function lineLayout(ctx, W, H, cue, o) {
+  if (o.fill) {
+    const key = JSON.stringify([W, H, cue.text, o.showTr && cue.tr, o.font, o.trScale, o.tx(cue.text), fontMark(ctx, o.font)]);
+    return remember(fits, key, () => largest(H * 0.5, H * 0.05, H * 0.74, (size) => {
+      const main = layoutAt(ctx, W * 0.94, o.tx(cue.text), { size, font: o.font });
+      const tr = o.showTr && cue.tr ? layoutAt(ctx, W * 0.94, o.tx(cue.tr), { size: size * o.trScale, font: o.font, weight: 500 }) : null;
+      if (!main || (o.showTr && cue.tr && !tr)) return null;
+      const gap = tr ? size * 0.12 : 0;
+      return { main, tr, gap, height: main.height + (tr ? gap + tr.height : 0) };
+    })) || lineLayout(ctx, W, H, cue, { ...o, fill: false });
+  }
   const main = layout(ctx, W, H, o.tx(cue.text), { size: o.size, font: o.font });
   const tr = o.showTr && cue.tr ? layout(ctx, W, H, o.tx(cue.tr), { size: o.size * o.trScale, font: o.font, weight: 500 }) : null;
   const gap = tr ? o.size * 0.22 : 0;
@@ -54,11 +165,20 @@ function lineLayout(ctx, W, H, cue, o) {
 /** Main-text centre for a line whose whole block (text + translation) is centred on cy. */
 const mainCentre = (blk, cy) => cy - (blk.height - blk.main.height) / 2;
 
-function paintLine(ctx, W, blk, mainY, alpha, scale, colors, trAlpha = 1) {
-  paintBlock(ctx, W, blk.main, mainY, alpha, scale, colors.main);
+const translationY = (blk, mainY, scale = 1) => mainY + (blk.main.height / 2 + blk.gap + (blk.tr?.height || 0) / 2) * scale;
+
+function paintLineBacking(ctx, W, blk, mainY, alpha, colors) {
+  paintBacking(ctx, W, colors.H, [{ blk: blk.main, y: mainY }, ...(blk.tr ? [{ blk: blk.tr, y: translationY(blk, mainY) }] : [])], colors.back, alpha);
+}
+
+function paintLine(ctx, W, blk, mainY, alpha, scale, colors, trAlpha = 1, backing = true) {
+  const trY = translationY(blk, mainY, scale);
+  const preview = scale <= 0.95; // the small next line has no box or glow, but stays readable
+  const shadow = colors.shadow || (preview && !!colors.back);
+  if (backing && !preview) paintLineBacking(ctx, W, blk, mainY, alpha, colors);
+  paintBlock(ctx, W, blk.main, mainY, alpha, scale, colors.main, shadow);
   if (blk.tr) {
-    const y = mainY + (blk.main.height / 2 + blk.gap + blk.tr.height / 2) * scale;
-    paintBlock(ctx, W, blk.tr, y, alpha * trAlpha, scale, colors.tr);
+    paintBlock(ctx, W, blk.tr, trY, alpha * trAlpha, scale, colors.tr, shadow);
   }
 }
 
@@ -91,7 +211,9 @@ const hasNextTime = (c) => !!(c && c.t != null);
  *   time: media time in seconds, bgTime: animation clock in seconds,
  *   cues, lead,
  *   bg: { theme, palette, media, dim },
- *   style: { font, scale, position: 'upper'|'center'|'lower', showNext, singCue, caps, color, showTr, trColor, trScale },
+ *   style: { font, scale, position: 'upper'|'center'|'lower', showNext, singCue, caps, color, showTr, trColor, trScale,
+ *     fill (as big as fits), backing: 'shadow'|'glow'|'box'|'none', backSize, backStrength, backColor },
+ *   area: part of the height that text may fill (0..1, default 1),
  *   title, subtitle
  * }
  */
@@ -100,16 +222,19 @@ export function drawFrame(ctx, W, H, s) {
 
   const { cues, lead, style, time: t } = s;
   const size = H * 0.078 * style.scale;
-  const cy = { upper: H * 0.3, lower: H * 0.68 }[style.position] ?? H * 0.5;
+  const fill = !!style.fill;
+  const FH = fill ? H * (s.area || 1) : H; // filled text uses the free height, with a strip for the next line
+  const cy = fill ? FH * 0.42 : { upper: H * 0.3, lower: H * 0.68 }[style.position] ?? H * 0.5;
   const gap = size * 0.35;
   const tx = (text) => (style.caps ? text.toLocaleUpperCase() : text);
   const hex = (c, d) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : d);
-  const colors = { main: hex(style.color, '#ffffff'), tr: hex(style.trColor, '#b8c7e0') };
+  const colors = { main: hex(style.color, '#ffffff'), tr: hex(style.trColor, '#b8c7e0'), H, back: backingOf(style), shadow: (style.backing || 'shadow') === 'shadow' };
   const color = colors.main;
-  const block = (cue) => lineLayout(ctx, W, H, cue, { size, font: style.font, tx, showTr: style.showTr !== false, trScale: Number(style.trScale) || 0.6 });
+  const block = (cue) => lineLayout(ctx, W, FH, cue, { fill, size, font: style.font, tx, showTr: style.showTr !== false, trScale: Number(style.trScale) || 0.6 });
   const paint = (c, w, blk, y, alpha, scale = 1) => paintBlock(c, w, blk, y, alpha, scale, color);
   // The next line is previewed below the whole current block (text and translation), without its own translation.
-  const previewY = (above, own) => cy + above.height / 2 + gap + (own.main.height * PREVIEW_SCALE) / 2;
+  const previewScale = (own) => (fill ? Math.min(PREVIEW_SCALE, (FH * 0.12) / own.main.height) : PREVIEW_SCALE);
+  const previewY = (above, own) => fill ? FH * 0.9 : cy + above.height / 2 + gap + (own.main.height * PREVIEW_SCALE) / 2;
 
   const i = activeIndex(cues, t);
   const cur = cues[i], prev = cues[i - 1], next = cues[i + 1];
@@ -144,9 +269,12 @@ export function drawFrame(ctx, W, H, s) {
       const prevBlock = block(prev);
       // The outgoing translation leaves first and the whole block moves up by its own height,
       // so it never crosses the incoming line.
-      paintLine(ctx, W, prevBlock, mainCentre(prevBlock, cy) - k * (size * 0.9 + prevBlock.height - prevBlock.main.height), 1 - k, 1, colors, clamp01(1 - 3 * k));
+      // Both boxes or glows are full halfway through, so the picture behind never flashes up.
+      paintLineBacking(ctx, W, prevBlock, mainCentre(prevBlock, cy), Math.min(1, 2 * (1 - k)), colors);
+      paintLineBacking(ctx, W, curBlock, mainCentre(curBlock, cy), alpha * Math.min(1, 2 * k), colors);
+      paintLine(ctx, W, prevBlock, mainCentre(prevBlock, cy) - k * (size * 0.9 + prevBlock.height - prevBlock.main.height), 1 - k, 1, colors, clamp01(1 - 3 * k), false);
       paintLine(ctx, W, curBlock, lerp(previewY(prevBlock, curBlock), mainCentre(curBlock, cy), k),
-        alpha * lerp(PREVIEW_ALPHA, 1, k), lerp(PREVIEW_SCALE, 1, k), colors, k);
+        alpha * lerp(PREVIEW_ALPHA, 1, k), lerp(previewScale(curBlock), 1, k), colors, k, false);
     } else {
       // Arrived on an empty screen (it was announced in place): brighten when it is sung.
       const sung = style.singCue && lead > 0 ? clamp01(age / 0.3) : 1;
@@ -160,7 +288,10 @@ export function drawFrame(ctx, W, H, s) {
     if (handsOver(cur, next)) {
       const window = style.showNext ? Infinity : lead;
       const a = style.showNext ? clamp01((t - cur.t) / 0.4) : clamp01((window - until) / 0.35);
-      if (until <= window) paintLine(ctx, W, block(next), previewY(curBlock, block(next)), a * PREVIEW_ALPHA, PREVIEW_SCALE, colors, 0);
+      if (until <= window) {
+        const nb = block(next);
+        paintLine(ctx, W, nb, previewY(curBlock, nb), a * PREVIEW_ALPHA, Math.min(0.9, previewScale(nb)), colors, 0);
+      }
     } else if (until <= lead) {
       const nb = block(next);
       paintLine(ctx, W, nb, mainCentre(nb, cy), clamp01((lead - until) / 0.35) * (style.singCue ? 0.7 : 1), 1, colors);
@@ -171,7 +302,23 @@ export function drawFrame(ctx, W, H, s) {
 // ---------- Live slides ----------
 
 /** Lay out a slide (each line followed by its translation) to fit the screen. */
-function slideLayout(ctx, W, H, slide, style) {
+function slideLayout(ctx, W, H, slide, style, roomBelow = false) {
+  if (style.fill) {
+    const key = JSON.stringify(['slide', W, H, slide.lines, style.font, style.caps, style.showTr, style.trScale, roomBelow, fontMark(ctx, style.font)]);
+    const big = remember(fits, key, () => largest(H * 0.5, H * 0.04, H * (roomBelow ? 0.8 : 0.92), (size) => {
+      const up = (text) => (style.caps ? text.toLocaleUpperCase() : text);
+      const items = [];
+      for (const l of slide.lines) {
+        items.push({ blk: layoutAt(ctx, W * 0.94, up(l.text), { size, font: style.font }), tr: false });
+        if (style.showTr !== false && l.tr) items.push({ blk: layoutAt(ctx, W * 0.94, up(l.tr), { size: size * (Number(style.trScale) || 0.6), font: style.font, weight: 500 }), tr: true });
+      }
+      if (items.some((it) => !it.blk)) return null;
+      const gapLine = size * 0.16, gapTr = size * 0.06;
+      const height = items.reduce((h, it, i) => h + it.blk.height + (i ? (it.tr ? gapTr : gapLine) : 0), 0);
+      return { items, height, gapLine, gapTr, size };
+    }));
+    if (big) return big;
+  }
   const tx = (text) => (style.caps ? text.toLocaleUpperCase() : text);
   const showTr = style.showTr !== false;
   const trScale = Number(style.trScale) || 0.6;
@@ -201,22 +348,27 @@ export function drawSlide(ctx, W, H, s) {
   const style = s.style;
   const hex = (c, d) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : d);
   const colors = { main: hex(style.color, '#ffffff'), tr: hex(style.trColor, '#b8c7e0') };
-  const cy = { upper: H * 0.3, lower: H * 0.72 }[style.position] ?? H * 0.5;
-  const paintSlide = (slide, alpha) => {
+  const back = backingOf(style);
+  const shadow = (style.backing || 'shadow') === 'shadow';
+  const cy = style.fill ? H * (s.nextLine ? 0.44 : 0.5) : { upper: H * 0.3, lower: H * 0.72 }[style.position] ?? H * 0.5;
+  const paintSlide = (slide, alpha, backAlpha = alpha) => {
     if (!slide || alpha <= 0.003) return;
-    const lay = slideLayout(ctx, W, H, slide, style);
+    const lay = slideLayout(ctx, W, H, slide, style, !!s.nextLine);
     if (!lay) return;
     let y = cy - lay.height / 2;
-    lay.items.forEach((it, i) => {
+    const parts = lay.items.map((it, i) => {
       if (i) y += it.tr ? lay.gapTr : lay.gapLine;
-      paintBlock(ctx, W, it.blk, y + it.blk.height / 2, alpha, 1, it.tr ? colors.tr : colors.main);
       y += it.blk.height;
+      return { ...it, y: y - it.blk.height / 2 };
     });
+    paintBacking(ctx, W, H, parts, back, backAlpha);
+    for (const p of parts) paintBlock(ctx, W, p.blk, p.y, alpha, 1, p.tr ? colors.tr : colors.main, shadow);
   };
   if (!s.clear) {
     const mix = s.mix ?? 1;
-    paintSlide(s.prev, 1 - mix);
-    paintSlide(s.slide, mix);
+    const both = s.prev && s.slide; // when both show, the picture behind must not flash up
+    paintSlide(s.prev, 1 - mix, both ? Math.min(1, 2 * (1 - mix)) : 1 - mix);
+    paintSlide(s.slide, mix, both ? Math.min(1, 2 * mix) : mix);
     if (s.nextLine) {
       const blk = layout(ctx, W, H, style.caps ? s.nextLine.toLocaleUpperCase() : s.nextLine, { size: H * 0.032, font: style.font, weight: 500, maxLines: 1 });
       paintBlock(ctx, W, blk, H * 0.94, 0.45 * mix, 1, colors.main);

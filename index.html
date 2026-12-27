@@ -9,6 +9,7 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-title" content="Praise Songs">
+  <script>try { if (localStorage.getItem('psws-theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch { /* storage unavailable */ }</script>
   <link rel="stylesheet" href="css/fonts.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -16,6 +17,7 @@
   <aside id="panel">
     <header>
       <div class="brand"><img src="icons/logo.png" alt="" width="36" height="36"><h1>Praise Songs with Subs</h1></div>
+      <button id="themeToggle" type="button" title="Light or dark mode">Light</button>
       <button id="installApp" class="install" hidden>Install as app</button>
       <div class="tabs" role="tablist">
         <button role="tab" data-mode="video" id="tabVideo">Lyric video</button>
@@ -225,8 +227,30 @@
         </label>
       </div>
       <label class="slider">Text size
-        <input type="range" id="scale" min="0.6" max="1.5" step="0.05" value="1">
+        <input type="range" id="scale" min="0.6" max="2.5" step="0.05" value="1">
       </label>
+      <label class="check"><input type="checkbox" id="fill"> Fill the screen with the text</label>
+      <label class="field">Behind the text
+        <select id="backing">
+          <option value="shadow">Soft shadow</option>
+          <option value="glow">Glow around the letters</option>
+          <option value="box">Box</option>
+          <option value="none">Nothing</option>
+        </select>
+      </label>
+      <div id="backingOptions">
+        <label class="slider"><span id="backSizeLabel">How far the glow reaches</span>
+          <input type="range" id="backSize" min="0" max="1" step="0.02" value="0.3">
+        </label>
+        <div class="grid">
+          <label class="slider">Strength
+            <input type="range" id="backStrength" min="0.1" max="1" step="0.05" value="0.8">
+          </label>
+          <label>Colour
+            <input type="color" id="backColor" value="#000000">
+          </label>
+        </div>
+      </div>
       <label class="check"><input type="checkbox" id="showTr" checked> Show translation (when there is one)</label>
       <div class="row">
         <label class="btn">Own background image / video<input type="file" id="bgFile" accept="image/*,video/*" hidden></label>

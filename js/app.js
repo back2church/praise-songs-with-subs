@@ -32,7 +32,7 @@ const state = {
 
 // ---------- Settings (remembered between visits) ----------
 
-const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
+const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'fill', 'backing', 'backSize', 'backStrength', 'backColor', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
 const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution', 'aiEngine', 'aiUrl', 'aiModel', 'aiKey', 'aiStyle', 'sttEngine', 'sttUrl', 'sttModel'];
 $('aiStyle').value = DEFAULT_STYLE;
 
@@ -153,6 +153,10 @@ function refresh() {
   $('bgColorLabel').style.visibility = plain ? 'visible' : 'hidden';
   $('palette').disabled = $('dim').disabled = plain;
   $('customColors').hidden = plain || $('palette').value !== 'custom';
+  const backing = $('backing').value;
+  $('backingOptions').hidden = backing !== 'glow' && backing !== 'box';
+  $('backSizeLabel').textContent = backing === 'box' ? 'Size of the box (right = whole picture)' : 'How far the glow reaches';
+  $('scale').disabled = $('position').disabled = $('fill').checked; // the size follows from the text
   $('startHint').hidden = hasMedia || state.cues.length > 0;
   const lines = state.cues.filter((c) => c.text);
   const timed = lines.filter((c) => c.t != null).length;
@@ -908,7 +912,7 @@ function look(forLive = false) {
   const theme = forLive && $('theme').value === 'source' ? 'aurora' : $('theme').value;
   return {
     bg: { theme, palette: $('palette').value, color: $('bgColor').value, custom: $('palette').value === 'custom' ? customPalette($('customA').value, $('customB').value) : null, media: state.bgMedia || (useSource ? media : null), dim: Number($('dim').value) },
-    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value) },
+    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value), fill: $('fill').checked, backing: $('backing').value, backSize: Number($('backSize').value), backStrength: Number($('backStrength').value), backColor: $('backColor').value },
   };
 }
 
@@ -925,6 +929,7 @@ function youtubeLook() {
   const size = w < 600 ? 112 : small ? 84 : 67; // text height in canvas pixels, independent of the box height
   const roomy = $('ytHost').offsetTop > h * 0.75; // enough space above the small player
   return {
+    area: small ? $('ytHost').offsetTop / (h || 1) : 1, // filled text ends above the small player
     bg: { ...bg, media: state.bgMedia },
     style: { ...style, position: !small ? 'center' : !roomy ? 'upper' : style.position === 'lower' ? 'center' : style.position, scale: (style.scale * size) / (canvas.height * 0.078) },
   };
@@ -1204,6 +1209,21 @@ try { savedMode = localStorage.getItem('psws-mode') || 'video'; } catch { /* sto
 renderSongSelect();
 setMode(savedMode === 'live' ? 'live' : 'video');
 for (const id of ['linesPerSlide', 'nextOnScreen']) $(id).addEventListener('input', () => live.songChanged());
+
+// ---------- Light and dark mode of the app (not of the lyrics picture) ----------
+
+function setTheme(light) {
+  if (light) document.documentElement.dataset.theme = 'light';
+  else delete document.documentElement.dataset.theme;
+  $('themeToggle').textContent = light ? 'Dark' : 'Light';
+  document.querySelector('meta[name=theme-color]').content = light ? '#ffffff' : '#000000';
+}
+setTheme(document.documentElement.dataset.theme === 'light');
+$('themeToggle').addEventListener('click', () => {
+  const light = document.documentElement.dataset.theme !== 'light';
+  setTheme(light);
+  try { localStorage.setItem('psws-theme', light ? 'light' : 'dark'); } catch { /* storage unavailable */ }
+});
 
 // ---------- Installable app (works offline once opened) ----------
 

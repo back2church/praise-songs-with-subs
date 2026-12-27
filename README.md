@@ -38,6 +38,8 @@ The steps open one at a time. On a phone, buttons replace the keys for tapping.
    plain colour such as black, or your own image / video), colour set or two colours
    of your own, text colour, font (12 free fonts built in), ALL CAPS, size and
    position (upper third, centre, lower third).
+   **Fill the screen** makes each line as big as fits. **Behind the text** adds a glow or a
+   box; the slider lets the glow reach further out, or the box grow to the whole picture.
    Save any look as a named **template** (kept in this browser) and re-apply it later.
 5. **Full screen** (below the picture) to present, or **Save as a file**: export a video file
    (MP4 where the browser supports it, otherwise WebM; recorded in real time).
