@@ -1,7 +1,8 @@
 import { parseLyrics, parseLrcMeta, listSections, retimeFrom, splitTranslation, pairTranslation, applyTranslations, translationsOf, guessLanguage, translationJob, parseTime, formatTime, activeIndex, toLrc, toSrt, alignLyrics, wordsToCues } from './lyrics.js';
 import { THEMES, PALETTES, customPalette } from './backgrounds.js';
 import { drawFrame } from './renderer.js';
-import { loadLibrary, saveLibrary, newId, sortedSongs, mergeLibrary } from './library.js';
+import { loadLibrary, saveLibrary, newId, searchSongs, mergeLibrary, addSong, displayName, groupOf, shareable } from './library.js';
+import { parseSongFile, toOpenLyrics, toChordPro } from './songs.js';
 import { initLive } from './live.js';
 import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
 import { cleanVideoTitle, rankLyrics, clearMatch } from './slides.js';
@@ -13,6 +14,7 @@ let media = videoEl; // the audio/video file, or a YouTubeMedia with the same in
 const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const stage = $('stage');
+const FULL_FRAME = [1920, 1080];
 
 const state = {
   cues: [],
@@ -30,7 +32,7 @@ const state = {
 
 // ---------- Settings (remembered between visits) ----------
 
-const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
+const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'fill', 'backing', 'backSize', 'backStrength', 'backColor', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
 const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution', 'aiEngine', 'aiUrl', 'aiModel', 'aiKey', 'aiStyle', 'sttEngine', 'sttUrl', 'sttModel'];
 $('aiStyle').value = DEFAULT_STYLE;
 
@@ -137,7 +139,7 @@ function refresh() {
   $('autoSync').title = state.youtube ? 'Not possible with YouTube: the browser cannot listen to a YouTube video. Use Tap along or “Find lyrics online”.' : '';
   $('present').disabled = !hasMedia || rec;
   $('record').disabled = !hasMedia || !!state.tap || state.busy || !!state.youtube;
-  $('record').title = state.youtube ? 'Not possible with YouTube videos (they cannot be copied). Use “Present fullscreen”, or save subtitles (.srt).' : '';
+  $('record').title = state.youtube ? 'Not possible with YouTube videos (they cannot be copied). Use “Full screen”, or save subtitles (.srt).' : '';
   $('saveLrc').disabled = $('saveSrt').disabled = !hasTimed;
   $('tapSync').textContent = state.tap ? 'Stop tapping' : 'Tap along';
   $('tapSync').classList.toggle('active', !!state.tap);
@@ -151,7 +153,25 @@ function refresh() {
   $('bgColorLabel').style.visibility = plain ? 'visible' : 'hidden';
   $('palette').disabled = $('dim').disabled = plain;
   $('customColors').hidden = plain || $('palette').value !== 'custom';
+  const backing = $('backing').value;
+  $('backingOptions').hidden = backing !== 'glow' && backing !== 'box';
+  $('backSizeLabel').textContent = backing === 'box' ? 'Size of the box (right = whole picture)' : 'How far the glow reaches';
+  $('scale').disabled = $('position').disabled = $('fill').checked; // the size follows from the text
+  $('startHint').hidden = hasMedia || state.cues.length > 0;
+  const lines = state.cues.filter((c) => c.text);
+  const timed = lines.filter((c) => c.t != null).length;
+  $('stepSongInfo').textContent = $('title').value.trim() || (hasMedia ? state.file.name : '');
+  $('stepLyricsInfo').textContent = lines.length ? `${lines.length} lines` : '';
+  $('stepTimingInfo').textContent = !lines.length ? '' : timed === lines.length ? 'Done' : `${timed} of ${lines.length}`;
 }
+
+/** Open one step of the panel (the others close). */
+function openStep(id) {
+  for (const step of document.querySelectorAll('.step')) step.open = step.id === id;
+}
+$('status').addEventListener('click', () => setStatus(''));
+$('title').addEventListener('input', refresh);
+$('startYt').addEventListener('click', () => { openStep('stepSong'); $('ytUrl').focus(); });
 
 // ---------- Song ----------
 
@@ -165,6 +185,7 @@ $('mediaFile').addEventListener('change', (e) => {
   if (media.src) URL.revokeObjectURL(media.src);
   media.src = URL.createObjectURL(file);
   media.load();
+  openStep(!state.cues.length ? 'stepLyrics' : timedCount() ? 'stepLook' : 'stepTiming');
 });
 
 function bindMedia(m) {
@@ -194,6 +215,7 @@ function useYouTube(id) {
     $('ytHost').textContent = '';
   }
   document.body.classList.toggle('youtube', !!id);
+  [canvas.width, canvas.height] = FULL_FRAME;
   if (!id) { media = videoEl; return null; }
   if (!videoEl.paused) videoEl.pause();
   const yt = new YouTubeMedia($('ytHost'), id);
@@ -214,13 +236,14 @@ async function loadYouTubeLink() {
   state.file = { name: 'YouTube video', youtube: true };
   $('mediaName').textContent = 'Choose audio or video file…';
   setStatus('Loading the YouTube video…');
+  if (!state.cues.length) openStep('stepLyrics');
   refresh();
   const [info] = await Promise.all([videoInfo(id), yt.ready.catch(() => null)]);
   if (state.youtube !== yt || yt.error) return refresh();
   state.file.name = info.title || 'YouTube video';
   yt.info = info;
   if (!$('title').value.trim() && info.title) $('title').value = cleanVideoTitle(info.title, info.author).track || info.title;
-  setStatus(`“${state.file.name}” loaded. Lyrics are shown over the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
+  setStatus(`“${state.file.name}” loaded. Lyrics are shown below the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
   refresh();
   findLyrics({ auto: true });
 }
@@ -329,9 +352,10 @@ function applyLyrics() {
   const meta = parseLrcMeta(text);
   if (meta.ti && !$('title').value) $('title').value = meta.ti;
   if (meta.ar && !$('subtitle').value) $('subtitle').value = meta.ar;
-  setStatus(timed ? `${cues.filter((c) => c.text).length} timed lines loaded.` : `${cues.length} lines loaded (repeats written out). Now set the timing: tap along or auto-sync.`);
+  setStatus(timed ? `${cues.filter((c) => c.text).length} timed lines loaded.` : `${cues.length} lines loaded (repeats written out). ${state.file ? 'Now set the timing: tap along or auto-sync.' : 'Now choose the song file or YouTube video.'}`);
   renderCues();
   refresh();
+  if (document.body.dataset.mode === 'video') openStep(!state.file ? 'stepSong' : timed ? 'stepLook' : 'stepTiming');
 }
 
 // ---------- Translation ----------
@@ -562,6 +586,7 @@ function startTap() {
   }
   if (document.activeElement) document.activeElement.blur();
   state.tap = { index };
+  setStatus('');
   renderTapSections();
   media.currentTime = index > 0 ? Math.max(0, state.cues[index - 1].t - 3) : 0;
   media.play();
@@ -644,6 +669,10 @@ function tapKey(e) {
   }
 }
 
+for (const b of document.querySelectorAll('[data-tap]')) {
+  b.addEventListener('mousedown', (e) => e.preventDefault()); // keep keyboard focus off the button
+  b.addEventListener('click', () => { if (state.tap) tapKey({ key: b.dataset.tap, preventDefault() {} }); });
+}
 $('tapSync').addEventListener('click', () => (state.tap ? (media.pause(), stopTap()) : startTap()));
 
 document.addEventListener('keydown', (e) => {
@@ -656,6 +685,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     togglePlay();
   }
+  if (e.key.toLowerCase() === 'v' && state.youtube && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) $('ytSize').click();
 });
 
 // ---------- Auto-sync (speech recognition in the browser) ----------
@@ -761,15 +791,51 @@ $('bgClear').addEventListener('click', () => { clearBg(); refresh(); });
 
 let idleTimer = 0;
 $('present').addEventListener('click', async () => {
-  await stage.requestFullscreen?.().catch(() => {});
+  if (stage.requestFullscreen) await stage.requestFullscreen().catch(() => {});
+  else setPresenting(true);
   media.play();
 });
+/** iPhones have no full screen for web pages: fill the window instead. */
+function setPresenting(on) {
+  document.body.classList.toggle('presenting', on);
+  $('presentClose').hidden = !on;
+}
+$('presentClose').addEventListener('click', (e) => { e.stopPropagation(); setPresenting(false); media.pause(); });
 stage.addEventListener('mousemove', () => {
   stage.classList.remove('idle');
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => stage.classList.add('idle'), 2000);
 });
-stage.addEventListener('click', () => { if (document.fullscreenElement === stage) togglePlay(); });
+stage.addEventListener('click', () => { if (document.fullscreenElement === stage || document.body.classList.contains('presenting')) togglePlay(); });
+
+// ---------- Small YouTube video ----------
+// The player may not be covered or hidden while it plays, but it may be small.
+
+function setSmallVideo(small) {
+  document.body.classList.toggle('yt-small', small);
+  $('ytSize').textContent = small ? 'Large video' : 'Small video';
+  try { localStorage.setItem('psws-yt-small', small ? '1' : ''); } catch { /* storage unavailable */ }
+}
+$('ytSize').addEventListener('click', () => setSmallVideo(!document.body.classList.contains('yt-small')));
+let smallVideo = false;
+try { smallVideo = !!localStorage.getItem('psws-yt-small'); } catch { /* storage unavailable */ }
+setSmallVideo(smallVideo);
+
+// Scrolling (or swiping) down on the lyrics makes the video small, up makes it large again.
+stage.addEventListener('wheel', (e) => {
+  if (!state.youtube || Math.abs(e.deltaY) < 4) return;
+  e.preventDefault();
+  setSmallVideo(e.deltaY > 0);
+}, { passive: false });
+let swipeY = null;
+stage.addEventListener('touchstart', (e) => { swipeY = state.youtube ? e.touches[0].clientY : null; }, { passive: true });
+stage.addEventListener('touchmove', (e) => { if (swipeY != null) e.preventDefault(); }, { passive: false });
+stage.addEventListener('touchend', (e) => {
+  if (swipeY == null) return;
+  const moved = swipeY - e.changedTouches[0].clientY;
+  swipeY = null;
+  if (Math.abs(moved) > 30) setSmallVideo(moved > 0);
+});
 
 // ---------- Export ----------
 
@@ -846,7 +912,26 @@ function look(forLive = false) {
   const theme = forLive && $('theme').value === 'source' ? 'aurora' : $('theme').value;
   return {
     bg: { theme, palette: $('palette').value, color: $('bgColor').value, custom: $('palette').value === 'custom' ? customPalette($('customA').value, $('customB').value) : null, media: state.bgMedia || (useSource ? media : null), dim: Number($('dim').value) },
-    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value) },
+    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value), fill: $('fill').checked, backing: $('backing').value, backSize: Number($('backSize').value), backStrength: Number($('backStrength').value), backColor: $('backColor').value },
+  };
+}
+
+/**
+ * The look beside a YouTube video. YouTube allows nothing in front of its player, so the lyrics
+ * stand in a band below it, or (small video) use the stage with the player in the corner.
+ */
+function youtubeLook() {
+  const small = document.body.classList.contains('yt-small');
+  const { clientWidth: w, clientHeight: h } = canvas;
+  const height = w ? Math.round((canvas.width * h) / w) : canvas.height;
+  if (Math.abs(canvas.height - height) > 2) canvas.height = height; // same shape as its box, so nothing is letterboxed
+  const { bg, style } = look();
+  const size = w < 600 ? 112 : small ? 84 : 67; // text height in canvas pixels, independent of the box height
+  const roomy = $('ytHost').offsetTop > h * 0.75; // enough space above the small player
+  return {
+    area: small ? $('ytHost').offsetTop / (h || 1) : 1, // filled text ends above the small player
+    bg: { ...bg, media: state.bgMedia },
+    style: { ...style, position: !small ? 'center' : !roomy ? 'upper' : style.position === 'lower' ? 'center' : style.position, scale: (style.scale * size) / (canvas.height * 0.078) },
   };
 }
 
@@ -859,7 +944,7 @@ function frame() {
     bgTime: performance.now() / 1000,
     cues: state.cues,
     lead,
-    ...(state.youtube ? { ...look(), bg: { ...look().bg, transparent: true, media: null } } : look()),
+    ...(state.youtube ? youtubeLook() : look()),
     title: state.youtube ? '' : $('title').value.trim(),
     subtitle: $('subtitle').value.trim(),
   });
@@ -873,7 +958,7 @@ function frame() {
     const cue = state.cues[state.tap.index];
     $('tapNext').hidden = false;
     $('tapNext').innerHTML = '';
-    if (cue) $('tapNext').append('Space when you hear: ', Object.assign(document.createElement('b'), { textContent: cue.text || '(break)' }));
+    if (cue) $('tapNext').append('Tap when you hear: ', Object.assign(document.createElement('b'), { textContent: cue.text || '(break)' }));
     else $('tapNext').append('End of the lyrics – insert a section (1–9) or press ', Object.assign(document.createElement('b'), { textContent: 'Esc' }), ' to finish.');
   }
   requestAnimationFrame(frame);
@@ -890,26 +975,38 @@ function editorSong() {
     subtitle: $('subtitle').value.trim(),
     lyrics: $('lyricsText').value,
     translation: $('trText').value,
+    version: $('version').value.trim(),
+    shareable: $('shareable').checked,
     timing: timedCount() ? toLrc(state.cues) : '',
   };
 }
-const songTitle = (s) => s.title || (s.lyrics || '').split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^\[/.test(l)) || 'Untitled song';
+const songTitle = (s) => s.title || parseLyrics(s.lyrics).cues.find((c) => c.text)?.text || 'Untitled song'; // else the first sung line
 
 function renderSongSelect() {
   const sel = $('songSelect');
   sel.length = 1;
-  for (const song of sortedSongs(library)) sel.add(new Option(song.title || 'Untitled song', song.id));
+  const found = searchSongs(library, $('songSearch').value);
+  const current = library.songs[state.songId];
+  if (current && !found.includes(current)) found.unshift(current); // the open song stays selectable
+  for (const song of found) sel.add(new Option(displayName(song), song.id));
   sel.value = state.songId || '';
-  $('songDelete').disabled = !state.songId;
-  $('songSave').textContent = state.songId ? 'Save copy' : 'Save to library';
+  $('songDelete').disabled = $('songVersion').disabled = !state.songId;
+  $('songSave').disabled = !!state.songId; // a saved song saves itself
+  $('songSave').textContent = state.songId ? 'Saved' : 'Save song';
+  $('songSearch').hidden = Object.keys(library.songs).length < 6;
 }
 
-/** Store the editor in the library (new song unless one is selected). Returns its id, or null without lyrics. */
-function saveEditor(asNew = false) {
+/**
+ * Store the editor in the library. A new song unless one is selected; with versionOf, another
+ * version of that song. Returns its id, or null without lyrics.
+ */
+function saveEditor({ asNew = false, versionOf = null } = {}) {
   const data = editorSong();
   if (!data.lyrics.trim()) { setStatus('Paste lyrics first, then save the song.', true); return null; }
-  const id = !asNew && state.songId ? state.songId : newId();
-  library.songs[id] = { ...library.songs[id], ...data, id, title: songTitle(data), updated: Date.now() };
+  const id = !asNew && !versionOf && state.songId ? state.songId : newId();
+  const family = versionOf ? { group: groupOf(versionOf), ccli: versionOf.ccli || '' } : {};
+  if (versionOf) versionOf.group = family.group;
+  library.songs[id] = { ...library.songs[id], ...family, ...data, id, title: songTitle(data), updated: Date.now() };
   if (!data.title) $('title').value = library.songs[id].title;
   state.songId = id;
   saveLib();
@@ -917,15 +1014,22 @@ function saveEditor(asNew = false) {
   return id;
 }
 
+function showSongFields(song = {}) {
+  for (const id of ['title', 'subtitle', 'version']) $(id).value = song[id] || '';
+  $('lyricsText').value = song.lyrics || '';
+  $('trText').value = song.translation || '';
+  $('shareable').checked = !!song.shareable;
+}
+
 /** Autosave: keep the selected library song in step with the editor. */
 function autosave() {
   if (!state.songId || !library.songs[state.songId]) return;
   const data = editorSong();
   const old = library.songs[state.songId];
-  if (['title', 'subtitle', 'lyrics', 'translation', 'timing'].every((k) => (old[k] || '') === (data[k] || ''))) return;
+  if (['title', 'subtitle', 'lyrics', 'translation', 'timing', 'version', 'shareable'].every((k) => (old[k] || '') === (data[k] || ''))) return;
   library.songs[state.songId] = { ...old, ...data, title: data.title || old.title, updated: Date.now() };
   saveLib();
-  if ((old.title || '') !== (data.title || old.title)) renderSongSelect();
+  if (displayName(old) !== displayName(library.songs[state.songId])) renderSongSelect();
 }
 setInterval(autosave, 1500);
 
@@ -934,10 +1038,7 @@ function loadSong(id) {
   if (!song) return;
   stopTap();
   state.songId = id;
-  $('title').value = song.title || '';
-  $('subtitle').value = song.subtitle || '';
-  $('lyricsText').value = song.lyrics || '';
-  $('trText').value = song.translation || '';
+  showSongFields(song);
   state.cues = parseLyrics(song.timing || song.lyrics || '').cues;
   state.sections = listSections(song.lyrics || '');
   applyTranslationText(false);
@@ -950,7 +1051,7 @@ function selectSong(id) {
   autosave();
   if (id && id === state.songId) { live.songChanged(); return; }
   if (!state.songId && $('lyricsText').value.trim()) {
-    const kept = saveEditor(true); // never lose an unsaved song when switching
+    const kept = saveEditor({ asNew: true }); // never lose an unsaved song when switching
     if (kept) setStatus(`“${library.songs[kept].title}” was saved to the library.`);
   }
   if (id) loadSong(id);
@@ -958,16 +1059,26 @@ function selectSong(id) {
 }
 
 $('songSelect').addEventListener('change', () => selectSong($('songSelect').value || null));
-$('songSave').addEventListener('click', () => {
+function savedMessage(id) {
+  if (!id) return;
+  setStatus(`Saved “${displayName(library.songs[id])}”. Further changes are saved automatically.`);
+  live.songChanged();
+}
+$('songSave').addEventListener('click', () => savedMessage(saveEditor()));
+$('songVersion').addEventListener('click', () => {
   autosave();
-  const id = saveEditor(!!state.songId);
-  if (id) { setStatus(`Saved “${library.songs[id].title}”. Further changes are saved automatically.`); live.songChanged(); }
+  const old = library.songs[state.songId];
+  if (!old) return;
+  const name = (prompt('Name of the new version (e.g. Acoustic, Deutsch, Key of G):', '') || '').trim();
+  if (!name) return;
+  $('version').value = name;
+  savedMessage(saveEditor({ versionOf: old }));
 });
 $('songNew').addEventListener('click', () => {
   autosave();
   stopTap();
   state.songId = null;
-  for (const id of ['title', 'subtitle', 'lyricsText', 'trText']) $(id).value = '';
+  showSongFields();
   state.cues = [];
   state.sections = [];
   $('trInfo').textContent = '';
@@ -986,29 +1097,75 @@ $('songDelete').addEventListener('click', () => {
   renderSongSelect();
   live.songChanged();
 });
-$('libExport').addEventListener('click', () => {
+function exportLibrary(songs, suffix = '') {
+  const data = { app: 'praise-songs-with-subs', version: 1, exported: new Date().toISOString(), ...songs };
+  download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `song-library${suffix}-${new Date().toISOString().slice(0, 10)}.json`);
+}
+$('libExport').addEventListener('click', () => { autosave(); exportLibrary(library); });
+$('libExportFree').addEventListener('click', () => {
   autosave();
-  const data = { app: 'praise-songs-with-subs', version: 1, exported: new Date().toISOString(), ...library };
-  download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `song-library-${new Date().toISOString().slice(0, 10)}.json`);
+  const free = shareable(library);
+  if (!Object.keys(free.songs).length) return setStatus('No song is marked “free to share” yet.', true);
+  exportLibrary(free, '-to-share');
 });
+
+function exportSong(toText, extension, type) {
+  const data = editorSong();
+  if (!data.lyrics.trim()) return setStatus('There are no lyrics to export.', true);
+  const text = toText({ ...library.songs[state.songId], ...data, title: songTitle(data) });
+  download(new Blob([text], { type }), `${baseName()}${data.version ? ` (${data.version.replace(/[\\/:*?"<>|]+/g, ' ')})` : ''}.${extension}`);
+}
+$('songXml').addEventListener('click', () => exportSong(toOpenLyrics, 'xml', 'application/xml'));
+$('songCho').addEventListener('click', () => exportSong(toChordPro, 'cho', 'text/plain'));
+
 $('libImport').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
+  const files = [...e.target.files];
   e.target.value = '';
-  if (!file) return;
-  try {
-    const n = mergeLibrary(library, JSON.parse(await file.text()));
-    saveLib();
-    renderSongSelect();
-    live.songChanged();
-    setStatus(`${n} song${n === 1 ? '' : 's'} imported.`);
-  } catch (err) {
-    setStatus(`Import failed: ${err.message}`, true);
+  if (!files.length) return;
+  autosave();
+  let count = 0, versions = 0, skipped = 0, last = null;
+  const failed = [];
+  for (const file of files) {
+    try {
+      const text = await file.text();
+      if (/\.json$/i.test(file.name)) { count += mergeLibrary(library, JSON.parse(text)); continue; }
+      const result = addSong(library, parseSongFile(file.name, text));
+      last = result.id;
+      if (!result.added) skipped++;
+      else { count++; if (result.asVersion) versions++; }
+    } catch (err) {
+      failed.push(`${file.name}: ${err.message}`);
+    }
   }
+  saveLib();
+  $('songSearch').value = '';
+  renderSongSelect();
+  // Open a single imported song; unsaved work in the editor is kept by selectSong.
+  if (files.length === 1 && last) selectSong(last);
+  else if (state.songId) loadSong(state.songId); // a .json import may have replaced the open song
+  live.songChanged();
+  const note = [versions && `${versions} as a new version`, skipped && `${skipped} already there`].filter(Boolean).join(', ');
+  const summary = `${count} song${count === 1 ? '' : 's'} imported${note ? ` (${note})` : ''}.`;
+  setStatus(failed.length ? `${summary} Import failed for ${failed.join('; ')}` : summary, failed.length > 0);
 });
+
+$('songSearch').addEventListener('input', renderSongSelect);
+
+// Look the song up elsewhere: the link is filled with the title just before it opens.
+const SEARCH_SITES = {
+  findSongSelect: (q) => `https://songselect.ccli.com/search/results?search=${q}`,
+  findHymnary: (q) => `https://hymnary.org/search?qu=${q}`,
+  findWeb: (q) => `https://duckduckgo.com/?q=${q}+lyrics`,
+};
+for (const [id, url] of Object.entries(SEARCH_SITES)) {
+  const link = $(id);
+  const fill = () => { link.href = url(encodeURIComponent($('songSearch').value.trim() || $('title').value.trim())); };
+  for (const ev of ['pointerdown', 'focus', 'click']) link.addEventListener(ev, fill);
+}
 
 // Slides follow the editor while typing.
 let liveTimer = 0;
-for (const id of ['title', 'lyricsText', 'trText']) {
+for (const id of ['title', 'lyricsText', 'trText', 'version']) {
   $(id).addEventListener('input', () => { clearTimeout(liveTimer); liveTimer = setTimeout(() => live.songChanged(), 300); });
 }
 
@@ -1039,6 +1196,8 @@ function setMode(mode) {
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.mode === mode));
   try { localStorage.setItem('psws-mode', mode); } catch { /* storage unavailable */ }
   if (mode === 'live') {
+    setPresenting(false);
+    if ($('stepSong').open || $('stepTiming').open || $('stepSave').open) openStep('stepLyrics');
     if (!media.paused) media.pause();
     stopTap();
     live.activate();
@@ -1050,6 +1209,21 @@ try { savedMode = localStorage.getItem('psws-mode') || 'video'; } catch { /* sto
 renderSongSelect();
 setMode(savedMode === 'live' ? 'live' : 'video');
 for (const id of ['linesPerSlide', 'nextOnScreen']) $(id).addEventListener('input', () => live.songChanged());
+
+// ---------- Light and dark mode of the app (not of the lyrics picture) ----------
+
+function setTheme(light) {
+  if (light) document.documentElement.dataset.theme = 'light';
+  else delete document.documentElement.dataset.theme;
+  $('themeToggle').textContent = light ? 'Dark' : 'Light';
+  document.querySelector('meta[name=theme-color]').content = light ? '#ffffff' : '#000000';
+}
+setTheme(document.documentElement.dataset.theme === 'light');
+$('themeToggle').addEventListener('click', () => {
+  const light = document.documentElement.dataset.theme !== 'light';
+  setTheme(light);
+  try { localStorage.setItem('psws-theme', light ? 'light' : 'dark'); } catch { /* storage unavailable */ }
+});
 
 // ---------- Installable app (works offline once opened) ----------
 

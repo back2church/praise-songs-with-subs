@@ -5,18 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Praise Songs with Subs</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="theme-color" content="#11141a">
+  <meta name="theme-color" content="#000000">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-title" content="Praise Songs">
+  <script>try { if (localStorage.getItem('psws-theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch { /* storage unavailable */ }</script>
   <link rel="stylesheet" href="css/fonts.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <aside id="panel">
     <header>
-      <h1>Praise Songs with Subs</h1>
-      <p class="muted">Sing-along worship videos and live slides. Everything stays on this device.</p>
+      <div class="brand"><img src="icons/logo.png" alt="" width="36" height="36"><h1>Praise Songs with Subs</h1></div>
+      <button id="themeToggle" type="button" title="Light or dark mode">Light</button>
       <button id="installApp" class="install" hidden>Install as app</button>
       <div class="tabs" role="tablist">
         <button role="tab" data-mode="video" id="tabVideo">Lyric video</button>
@@ -24,28 +25,38 @@
       </div>
     </header>
 
-    <section>
-      <h2>Songs</h2>
+    <section class="songs">
+      <h2>My songs</h2>
+      <input type="search" id="songSearch" placeholder="Search title, author or words" aria-label="Search your songs" hidden>
+      <select id="songSelect" aria-label="Song library"><option value="">New song (not saved yet)</option></select>
       <div class="row">
-        <select id="songSelect" aria-label="Song library"><option value="">New song (not saved yet)</option></select>
+        <button id="songSave">Save song</button>
+        <button id="songNew">New song</button>
       </div>
-      <div class="row">
-        <button id="songSave">Save to library</button>
-        <button id="songNew">New</button>
-        <button id="songDelete" disabled>Delete</button>
-      </div>
-      <p id="songInfo" class="muted">Saved songs keep lyrics, translation and timing. Changes are saved automatically.</p>
       <details>
-        <summary>Back up or share the library</summary>
+        <summary>Versions, import and sharing</summary>
         <div class="row">
-          <button id="libExport">Export (.json)</button>
-          <label class="btn">Import<input type="file" id="libImport" accept=".json,application/json" hidden></label>
+          <input type="text" id="version" placeholder="Version name, e.g. Acoustic" aria-label="Version name">
+          <button id="songVersion" class="narrow" disabled>New version</button>
         </div>
+        <div class="row">
+          <label class="btn">Import songs<input type="file" id="libImport" multiple accept=".json,.xml,.txt,.cho,.chopro,.chordpro,.pro,.crd" hidden></label>
+          <button id="libExport">Export all</button>
+        </div>
+        <p class="muted">Import reads CCLI SongSelect downloads (.txt, ChordPro), OpenLyrics (.xml) and library files (.json).</p>
+        <p class="muted">Find a song: <a id="findSongSelect" href="https://songselect.ccli.com" target="_blank" rel="noopener">CCLI SongSelect</a> · <a id="findHymnary" href="https://hymnary.org" target="_blank" rel="noopener">Hymnary</a> · <a id="findWeb" href="https://duckduckgo.com" target="_blank" rel="noopener">Web</a></p>
+        <label class="check"><input type="checkbox" id="shareable"> This song is free to share (public domain or my own)</label>
+        <button id="libExportFree">Export songs that are free to share</button>
+        <div class="row">
+          <button id="songXml">OpenLyrics file</button>
+          <button id="songCho">ChordPro file</button>
+        </div>
+        <button id="songDelete" disabled>Delete this song</button>
       </details>
     </section>
 
-    <section>
-      <h2><span>1</span> Song</h2>
+    <details class="step" name="step" id="stepSong" open>
+      <summary><h2>Song</h2><span class="info" id="stepSongInfo"></span></summary>
       <label class="file video-only">
         <input type="file" id="mediaFile" accept="audio/*,video/*">
         <span id="mediaName">Choose audio or video file…</span>
@@ -54,17 +65,18 @@
         <input type="url" id="ytUrl" placeholder="…or paste a YouTube link" aria-label="YouTube link">
         <button id="ytLoad" class="narrow">Load</button>
       </div>
+      <p class="muted video-only">Video distracting? Scroll down on the lyrics to make it small. <a href="https://www.youtube.com/signin" target="_blank" rel="noopener">Sign in to YouTube</a></p>
       <div class="row">
         <input type="text" id="title" placeholder="Song title (optional)">
       </div>
       <div class="row">
         <input type="text" id="subtitle" placeholder="Author / copyright / CCLI no. (optional)">
       </div>
-    </section>
+    </details>
 
-    <section>
-      <h2><span>2</span> Lyrics</h2>
-      <textarea id="lyricsText" rows="9" placeholder="Paste the lyrics, one line per screen.&#10;&#10;Repeats: label a section, then write the label again to repeat it:&#10;&#10;Chorus&#10;Holy, holy, holy&#10;LORD GOD Almighty&#10;&#10;Verse 2&#10;…&#10;&#10;Chorus x2&#10;&#10;“x2” after a line repeats that line. Auto-sync also finds repeats by itself.&#10;Or load a .txt, .lrc, .srt or .vtt file."></textarea>
+    <details class="step" name="step" id="stepLyrics">
+      <summary><h2>Lyrics</h2><span class="info" id="stepLyricsInfo"></span></summary>
+      <textarea id="lyricsText" rows="9" aria-label="Lyrics" placeholder="Paste the lyrics here, one line per screen."></textarea>
       <div class="row">
         <label class="btn">Load file<input type="file" id="lyricsFile" accept=".txt,.lrc,.srt,.vtt,text/plain" hidden></label>
         <button id="applyLyrics" class="primary">Use these lyrics</button>
@@ -77,6 +89,10 @@
         </div>
         <div id="lyricsResults"></div>
         <p class="muted">From <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a>, a free lyrics database – many songs come with timing. Check the text; your church licence (e.g. CCLI) still applies.</p>
+      </details>
+      <details>
+        <summary>How to write repeats</summary>
+        <p class="muted">Write a label above a section (<b>Chorus</b>, <b>Verse 2</b>). Write only the label again to repeat it, or add <b>x2</b> after a label or line. Type <kbd>|</kbd> inside a line to force a line break.</p>
       </details>
       <details id="trDetails">
         <summary>Translation (optional)</summary>
@@ -91,10 +107,10 @@
         <textarea id="trText" rows="7" placeholder="Paste the translation with the same structure as the lyrics: one line per line, the same section labels (Chorus, Verse 2 …).&#10;&#10;It is matched line by line and shown below each line. Timing is kept.&#10;&#10;Or write it on the same line in the lyrics: Öffne die Himmel // Open the heavens"></textarea>
         <p id="trInfo" class="muted"></p>
       </details>
-    </section>
+    </details>
 
-    <section class="video-only">
-      <h2><span>3</span> Timing</h2>
+    <details class="step video-only" name="step" id="stepTiming">
+      <summary><h2>Timing</h2><span class="info" id="stepTimingInfo"></span></summary>
       <div class="row">
         <button id="tapSync" disabled>Tap along</button>
         <button id="autoSync" disabled>Auto-sync (AI)</button>
@@ -122,16 +138,28 @@
         </div>
         <p class="muted">Without lyrics, the AI writes them from what it hears – always proofread. With lyrics, it only finds the timing.</p>
       </details>
-      <p id="status" class="status" hidden></p>
       <div id="tapHelp" class="status" hidden>
-        <b>Tap along:</b> press <kbd>Space</kbd> the moment each line <i>starts</i> being sung.
-        <kbd>B</kbd> clears the screen (instrumental), <kbd>S</kbd> skips a line that is not sung,
-        <kbd>⌫</kbd> steps back, <kbd>Esc</kbd> stops.
+        <p><b>Tap the moment each line starts being sung.</b></p>
+        <button id="tapNow" class="primary" data-tap=" ">Line starts now <kbd>Space</kbd></button>
+        <div class="row">
+          <button data-tap="b" title="Empty screen, for an instrumental">Break <kbd>B</kbd></button>
+          <button data-tap="s" title="This line is not sung">Skip <kbd>S</kbd></button>
+          <button data-tap="Backspace">Undo <kbd>⌫</kbd></button>
+          <button data-tap="Escape">Stop <kbd>Esc</kbd></button>
+        </div>
         <div id="tapSections" hidden>
           <p>Song goes somewhere else? Insert a section <i>before</i> the next line, then keep tapping:</p>
           <div id="tapSectionButtons"></div>
         </div>
       </div>
+      <ol id="cueList"></ol>
+      <div class="row">
+        <button id="addCue">+ Line</button>
+        <button id="addBlank">+ Break</button>
+      </div>
+      <details>
+        <summary>Correct the timing</summary>
+        <p class="muted">Pause where a line should start and click <b>⏱</b>, or type the time. Add a <b>Break</b> where the screen should be empty.</p>
       <div class="row nudge">
         <span class="muted">Shift all</span>
         <button data-shift="-0.5">−0.5 s</button>
@@ -140,21 +168,11 @@
         <button data-shift="0.5">+0.5 s</button>
       </div>
       <label class="check"><input type="checkbox" id="ripple" checked> Changing a time moves all following lines too</label>
-      <ol id="cueList"></ol>
-      <div class="row">
-        <button id="addCue">+ Line</button>
-        <button id="addBlank">+ Break</button>
-      </div>
-      <p class="muted">Click a line to jump to it. To fix a line that is off: pause where it should start and click <b>⏱</b>, or type the time. A line stays until the next one is sung: for an empty screen, pause where it should end and add a <b>Break</b>. Type <kbd>|</kbd> inside a line to force a line break.</p>
-    </section>
+      </details>
+    </details>
 
-    <section>
-      <h2><span>4</span> Look</h2>
-      <div class="row">
-        <select id="template" aria-label="Template"><option value="">Template…</option></select>
-        <button id="templateSave" class="narrow">Save as…</button>
-        <button id="templateDelete" class="narrow" disabled>Delete</button>
-      </div>
+    <details class="step" name="step" id="stepLook">
+      <summary><h2>Look</h2><span class="info" id="stepLookInfo"></span></summary>
       <div class="grid live-only">
         <label>Lines per slide
           <select id="linesPerSlide">
@@ -167,22 +185,12 @@
         </label>
         <label class="check"><input type="checkbox" id="nextOnScreen"> Show next line small at the bottom</label>
       </div>
-      <label class="slider video-only">Next line appears ahead by <b id="leadValue">1.5 s</b>
-        <input type="range" id="lead" min="0" max="3" step="0.1" value="1.5">
-      </label>
       <div class="grid">
         <label>Background
           <select id="theme"></select>
         </label>
         <label>Colours
           <select id="palette"></select>
-        </label>
-        <label>Text position
-          <select id="position">
-            <option value="center">Centre</option>
-            <option value="upper">Upper third</option>
-            <option value="lower">Lower third</option>
-          </select>
         </label>
         <label>Font
           <select id="font">
@@ -202,7 +210,62 @@
             <option value="Georgia, 'Times New Roman', serif">Georgia (serif)</option>
           </select>
         </label>
+        <label>Text position
+          <select id="position">
+            <option value="center">Centre</option>
+            <option value="upper">Upper third</option>
+            <option value="lower">Lower third</option>
+          </select>
+        </label>
       </div>
+      <div class="grid" id="customColors">
+        <label>Own colour 1
+          <input type="color" id="customA" value="#1f7fbf">
+        </label>
+        <label>Own colour 2
+          <input type="color" id="customB" value="#0b2a4a">
+        </label>
+      </div>
+      <label class="slider">Text size
+        <input type="range" id="scale" min="0.6" max="2.5" step="0.05" value="1">
+      </label>
+      <label class="check"><input type="checkbox" id="fill"> Fill the screen with the text</label>
+      <label class="field">Behind the text
+        <select id="backing">
+          <option value="shadow">Soft shadow</option>
+          <option value="glow">Glow around the letters</option>
+          <option value="box">Box</option>
+          <option value="none">Nothing</option>
+        </select>
+      </label>
+      <div id="backingOptions">
+        <label class="slider"><span id="backSizeLabel">How far the glow reaches</span>
+          <input type="range" id="backSize" min="0" max="1" step="0.02" value="0.3">
+        </label>
+        <div class="grid">
+          <label class="slider">Strength
+            <input type="range" id="backStrength" min="0.1" max="1" step="0.05" value="0.8">
+          </label>
+          <label>Colour
+            <input type="color" id="backColor" value="#000000">
+          </label>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="showTr" checked> Show translation (when there is one)</label>
+      <div class="row">
+        <label class="btn">Own background image / video<input type="file" id="bgFile" accept="image/*,video/*" hidden></label>
+        <button id="bgClear" hidden>Remove</button>
+      </div>
+      <details>
+        <summary>More options</summary>
+      <div class="row">
+        <select id="template" aria-label="Template"><option value="">Saved looks…</option></select>
+        <button id="templateSave" class="narrow">Save as…</button>
+        <button id="templateDelete" class="narrow" disabled>Delete</button>
+      </div>
+      <label class="slider video-only">Next line appears ahead by <b id="leadValue">1.5 s</b>
+        <input type="range" id="lead" min="0" max="3" step="0.1" value="1.5">
+      </label>
       <div class="grid">
         <label>Text colour
           <input type="color" id="textColor" value="#ffffff">
@@ -219,35 +282,17 @@
           <input type="range" id="trScale" min="0.4" max="0.9" step="0.05" value="0.6">
         </label>
       </div>
-      <label class="check"><input type="checkbox" id="showTr" checked> Show translation (when there is one)</label>
-      <div class="grid" id="customColors">
-        <label>Own colour 1
-          <input type="color" id="customA" value="#1f7fbf">
-        </label>
-        <label>Own colour 2
-          <input type="color" id="customB" value="#0b2a4a">
-        </label>
-      </div>
       <label class="check"><input type="checkbox" id="caps"> ALL CAPS</label>
-      <label class="slider">Text size
-        <input type="range" id="scale" min="0.6" max="1.5" step="0.05" value="1">
-      </label>
       <label class="slider">Darken background
         <input type="range" id="dim" min="0" max="0.7" step="0.05" value="0.2">
       </label>
       <label class="check video-only"><input type="checkbox" id="singCue" checked> After a break: brighten line when it is sung</label>
       <label class="check video-only"><input type="checkbox" id="showNext"> Always show the next line</label>
-      <div class="row">
-        <label class="btn">Own background image / video<input type="file" id="bgFile" accept="image/*,video/*" hidden></label>
-        <button id="bgClear" hidden>Remove</button>
-      </div>
-    </section>
+      </details>
+    </details>
 
-    <section class="video-only">
-      <h2><span>5</span> Show &amp; export</h2>
-      <div class="row">
-        <button id="present" class="primary" disabled>Present fullscreen</button>
-      </div>
+    <details class="step video-only" name="step" id="stepSave">
+      <summary><h2>Save as a file</h2><span class="info" id="stepSaveInfo"></span></summary>
       <div class="row">
         <button id="record" disabled>Export video</button>
         <select id="resolution">
@@ -260,11 +305,9 @@
         <button id="saveLrc" disabled>Save timing (.lrc)</button>
         <button id="saveSrt" disabled>Subtitles (.srt)</button>
       </div>
-    </section>
-    <section>
-      <h2>AI (optional)</h2>
-      <details id="aiDetails">
-        <summary>Use your own AI server, e.g. Ollama on a Mac mini</summary>
+    </details>
+      <details id="aiDetails" class="extra">
+        <summary>Settings: use my own AI server</summary>
         <label class="field">Translation
           <select id="aiEngine">
             <option value="browser">In this browser (free, basic)</option>
@@ -307,7 +350,7 @@
         </div>
         <p id="aiInfo" class="muted">Setup guide: <a href="https://github.com/back2church/praise-songs-with-subs#use-your-own-ai-server" target="_blank" rel="noopener">own AI server</a>. Settings and key stay in this browser.</p>
       </details>
-    </section>
+    <p id="status" class="status" role="status" title="Click to close" hidden></p>
   </aside>
 
   <main id="liveMain" class="live-only">
@@ -345,11 +388,21 @@
       <canvas id="canvas" width="1920" height="1080"></canvas>
       <div id="tapNext" hidden></div>
       <div id="recBadge" hidden>● REC</div>
+      <div id="startHint">
+        <h2>Which song would you like to sing?</h2>
+        <div class="row">
+          <label class="btn primary" for="mediaFile">Choose a file</label>
+          <button id="startYt">Use a YouTube link</button>
+        </div>
+      </div>
+      <button id="presentClose" aria-label="Leave full screen" hidden>Close</button>
     </div>
     <div id="transport">
       <button id="play" disabled aria-label="Play / pause">▶</button>
       <input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled>
       <span id="clock">0:00 / 0:00</span>
+      <button id="ytSize" title="Make the YouTube video small or large (V, or scroll on the lyrics)">Small video</button>
+      <button id="present" class="primary" disabled>Full screen</button>
     </div>
   </main>
 

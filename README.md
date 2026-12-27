@@ -16,6 +16,8 @@ Live at **https://back2church.github.io/praise-songs-with-subs/**
 
 ## How it works
 
+The steps open one at a time. On a phone, buttons replace the keys for tapping.
+
 1. **Song** – choose an audio or video file (MP3, M4A, WAV, MP4, …).
 2. **Lyrics** – paste the text (one line per screen) or load a
    `.txt`, `.lrc`, `.srt` or `.vtt` file. Timestamps are used if present.
@@ -36,8 +38,10 @@ Live at **https://back2church.github.io/praise-songs-with-subs/**
    plain colour such as black, or your own image / video), colour set or two colours
    of your own, text colour, font (12 free fonts built in), ALL CAPS, size and
    position (upper third, centre, lower third).
+   **Fill the screen** makes each line as big as fits. **Behind the text** adds a glow or a
+   box; the slider lets the glow reach further out, or the box grow to the whole picture.
    Save any look as a named **template** (kept in this browser) and re-apply it later.
-5. **Show & export** – present fullscreen, or export a video file
+5. **Full screen** (below the picture) to present, or **Save as a file**: export a video file
    (MP4 where the browser supports it, otherwise WebM; recorded in real time).
    Timing can be saved as `.lrc` (reload it later) or as `.srt` subtitles.
 
@@ -124,16 +128,43 @@ the bottom* (Look) also gives the congregation a hint of the next line.
 ## Song library
 
 Songs (lyrics, translation, timing) are saved in this browser and saved again
-automatically while you edit. **Export** writes the whole library to a `.json`
-file – use it as a backup or to move songs to the church computer (**Import**).
+automatically while you edit. Search them by title, author or words.
+
+**Versions.** Open a song, open *Versions, import and sharing* and click *New version* (e.g. *Acoustic*,
+*Deutsch*). Versions are listed as `Title (version)`.
+
+**Import** (several files at once):
+
+| File | From |
+| --- | --- |
+| `.json` | this app (backup, or another computer); songs with the same id are replaced |
+| `.txt`, `.cho`, `.pro` | CCLI SongSelect downloads, ChordPro, plain lyric sheets |
+| `.xml` | [OpenLyrics](https://docs.openlyrics.org) (OpenLP, FreeShow and others) |
+
+A song file never overwrites a song: the same title or CCLI number with other
+words becomes a new version.
+
+**Export** all songs (`.json`), or the open song as OpenLyrics or ChordPro.
+
+**Sharing.** Tick *Free to share* for public-domain and own songs, then use
+*Export songs that are free to share* and send the file. Others load it with *Import*.
+
+**CCLI.** CCLI no longer accepts new partners for the SongSelect API, so the app
+cannot connect to it directly: download the song in SongSelect and import the file.
 
 ## YouTube
 
-Paste a YouTube link under **Song** → *Load*. The video plays under the lyrics and
-the app searches the lyrics automatically (see below). Time or fix lines with *Tap
-along*, ⏱ or *Shift all*; present with *Present fullscreen*.
+Paste a YouTube link under **Song** → *Load*. The video plays with the lyrics below
+it and the app searches the lyrics automatically (see below). Time or fix lines with *Tap
+along*, ⏱ or *Shift all*; present with *Full screen*.
 
-Limits (by YouTube's design and terms): the browser cannot listen to a YouTube
+If the video distracts, scroll (or swipe) down on the lyrics, press **V** or click
+*Small video*: the lyrics fill the picture and the video moves to a small corner.
+YouTube does not allow hiding it completely while it plays.
+
+Limits (by YouTube's design and terms): nothing may cover the player, so the lyrics
+are shown below it (a full-screen lyric video needs your own audio or video file);
+the browser cannot listen to a YouTube
 video, so *Auto-sync* is off, and a video file cannot be exported. Subtitles
 (`.srt`) can be saved. Some owners do not allow their videos to be embedded.
 
@@ -232,7 +263,8 @@ GitHub Pages (`https://<owner>.github.io/praise-songs-with-subs/`). If the first
 | `js/backgrounds.js` | Procedural animated backgrounds (pure functions of time) |
 | `js/slides.js` | Slides from sections, LRCLIB ranking, YouTube title cleaning |
 | `js/live.js`, `js/slideview.js`, `output.html` | Live operator view and projector window (BroadcastChannel) |
-| `js/library.js` | Song library and service order (localStorage) |
+| `js/library.js` | Song library, versions, search and service order (localStorage) |
+| `js/songs.js` | Import and export of SongSelect, ChordPro and OpenLyrics files |
 | `js/youtube.js` | YouTube player wrapped like a media element |
 | `js/aiserver.js` | Own AI server (OpenAI-compatible API) |
 | `sw.js`, `manifest.webmanifest` | Offline cache and app install |

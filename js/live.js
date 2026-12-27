@@ -3,6 +3,7 @@ import { buildSlides, slideName } from './slides.js';
 import { pairTranslation } from './lyrics.js';
 import { drawSlide } from './renderer.js';
 import { SlideView } from './slideview.js';
+import { displayName, sortedSongs } from './library.js';
 
 const EDITOR = '__editor__'; // the song in the editor that is not saved in the library yet
 
@@ -129,7 +130,7 @@ export function initLive(app) {
       const li = document.createElement('li');
       li.classList.toggle('selected', id === shownId());
       li.classList.toggle('onair', id === live.songId);
-      const name = Object.assign(document.createElement('span'), { className: 'name', textContent: song.title || 'Untitled song' });
+      const name = Object.assign(document.createElement('span'), { className: 'name', textContent: displayName(song) });
       const count = Object.assign(document.createElement('span'), { className: 'count', textContent: `${slidesOf(id).length}` });
       const btn = (text, title, fn, disabled = false) => {
         const b = Object.assign(document.createElement('button'), { textContent: text, title, disabled });
@@ -146,8 +147,8 @@ export function initLive(app) {
     $('serviceEmpty').hidden = ids.length > 0;
     const sel = $('serviceAdd');
     sel.length = 1;
-    for (const song of Object.values(lib.songs).sort((a, b) => (a.title || '').localeCompare(b.title || '', 'de'))) {
-      sel.add(new Option(song.title || 'Untitled song', song.id));
+    for (const song of sortedSongs(lib)) {
+      sel.add(new Option(displayName(song), song.id));
     }
   }
 
