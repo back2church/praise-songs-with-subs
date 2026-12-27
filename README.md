@@ -124,8 +124,29 @@ the bottom* (Look) also gives the congregation a hint of the next line.
 ## Song library
 
 Songs (lyrics, translation, timing) are saved in this browser and saved again
-automatically while you edit. **Export** writes the whole library to a `.json`
-file – use it as a backup or to move songs to the church computer (**Import**).
+automatically while you edit. Search them by title, author or words.
+
+**Versions.** Open a song and click *New version* (e.g. *Acoustic*,
+*Deutsch*). Versions are listed as `Title (version)`.
+
+**Import** (several files at once):
+
+| File | From |
+| --- | --- |
+| `.json` | this app (backup, or another computer); songs with the same id are replaced |
+| `.txt`, `.cho`, `.pro` | CCLI SongSelect downloads, ChordPro, plain lyric sheets |
+| `.xml` | [OpenLyrics](https://docs.openlyrics.org) (OpenLP, FreeShow and others) |
+
+A song file never overwrites a song: the same title or CCLI number with other
+words becomes a new version.
+
+**Export** all songs (`.json`), or the open song as OpenLyrics or ChordPro.
+
+**Sharing.** Tick *Free to share* for public-domain and own songs, then export
+*Free-to-share (.json)* and send the file. Others load it with *Import*.
+
+**CCLI.** CCLI no longer accepts new partners for the SongSelect API, so the app
+cannot connect to it directly: download the song in SongSelect and import the file.
 
 ## YouTube
 
@@ -232,7 +253,8 @@ GitHub Pages (`https://<owner>.github.io/praise-songs-with-subs/`). If the first
 | `js/backgrounds.js` | Procedural animated backgrounds (pure functions of time) |
 | `js/slides.js` | Slides from sections, LRCLIB ranking, YouTube title cleaning |
 | `js/live.js`, `js/slideview.js`, `output.html` | Live operator view and projector window (BroadcastChannel) |
-| `js/library.js` | Song library and service order (localStorage) |
+| `js/library.js` | Song library, versions, search and service order (localStorage) |
+| `js/songs.js` | Import and export of SongSelect, ChordPro and OpenLyrics files |
 | `js/youtube.js` | YouTube player wrapped like a media element |
 | `js/aiserver.js` | Own AI server (OpenAI-compatible API) |
 | `sw.js`, `manifest.webmanifest` | Offline cache and app install |

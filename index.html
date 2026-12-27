@@ -27,6 +27,9 @@
     <section>
       <h2>Songs</h2>
       <div class="row">
+        <input type="search" id="songSearch" placeholder="Search your songs: title, author, words" aria-label="Search your songs">
+      </div>
+      <div class="row">
         <select id="songSelect" aria-label="Song library"><option value="">New song (not saved yet)</option></select>
       </div>
       <div class="row">
@@ -34,14 +37,27 @@
         <button id="songNew">New</button>
         <button id="songDelete" disabled>Delete</button>
       </div>
+      <div class="row">
+        <input type="text" id="version" placeholder="Version name (optional)" aria-label="Version name">
+      </div>
+      <label class="check"><input type="checkbox" id="shareable"> Free to share (public domain or my own song)</label>
       <p id="songInfo" class="muted">Saved songs keep lyrics, translation and timing. Changes are saved automatically.</p>
       <details>
-        <summary>Back up or share the library</summary>
+        <summary>Import, export and share</summary>
         <div class="row">
-          <button id="libExport">Export (.json)</button>
-          <label class="btn">Import<input type="file" id="libImport" accept=".json,application/json" hidden></label>
+          <label class="btn">Import songs<input type="file" id="libImport" multiple accept=".json,.xml,.txt,.cho,.chopro,.chordpro,.pro,.crd" hidden></label>
         </div>
+        <div class="row">
+          <button id="libExport">All songs (.json)</button>
+          <button id="libExportFree">Free-to-share (.json)</button>
+        </div>
+        <div class="row">
+          <button id="songXml">This song: OpenLyrics</button>
+          <button id="songCho">This song: ChordPro</button>
+        </div>
+        <p class="muted">Import reads library files (.json), CCLI SongSelect downloads (.txt, ChordPro) and OpenLyrics (.xml). Most worship songs are protected: share only songs you are allowed to.</p>
       </details>
+      <p class="muted">Find a song: <a id="findSongSelect" href="https://songselect.ccli.com" target="_blank" rel="noopener">CCLI SongSelect</a> · <a id="findHymnary" href="https://hymnary.org" target="_blank" rel="noopener">Hymnary</a> · <a id="findWeb" href="https://duckduckgo.com" target="_blank" rel="noopener">Web</a></p>
     </section>
 
     <section>

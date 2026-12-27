@@ -44,7 +44,7 @@ h2 span {
 .slider b { color: var(--text); }
 .check { display: block; margin: 6px 0; }
 
-button, .btn, select, input[type=text], textarea {
+button, .btn, select, input[type=text], input[type=search], textarea {
   font: inherit; color: var(--text); background: #232836; border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 10px; width: 100%;
 }

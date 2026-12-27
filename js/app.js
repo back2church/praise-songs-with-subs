@@ -1,7 +1,8 @@
 import { parseLyrics, parseLrcMeta, listSections, retimeFrom, splitTranslation, pairTranslation, applyTranslations, translationsOf, guessLanguage, translationJob, parseTime, formatTime, activeIndex, toLrc, toSrt, alignLyrics, wordsToCues } from './lyrics.js';
 import { THEMES, PALETTES, customPalette } from './backgrounds.js';
 import { drawFrame } from './renderer.js';
-import { loadLibrary, saveLibrary, newId, sortedSongs, mergeLibrary } from './library.js';
+import { loadLibrary, saveLibrary, newId, searchSongs, mergeLibrary, addSong, displayName, groupOf, shareable } from './library.js';
+import { parseSongFile, toOpenLyrics, toChordPro } from './songs.js';
 import { initLive } from './live.js';
 import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
 import { cleanVideoTitle, rankLyrics, clearMatch } from './slides.js';
@@ -890,6 +891,8 @@ function editorSong() {
     subtitle: $('subtitle').value.trim(),
     lyrics: $('lyricsText').value,
     translation: $('trText').value,
+    version: $('version').value.trim(),
+    shareable: $('shareable').checked,
     timing: timedCount() ? toLrc(state.cues) : '',
   };
 }
@@ -898,18 +901,26 @@ const songTitle = (s) => s.title || (s.lyrics || '').split(/\r?\n/).map((l) => l
 function renderSongSelect() {
   const sel = $('songSelect');
   sel.length = 1;
-  for (const song of sortedSongs(library)) sel.add(new Option(song.title || 'Untitled song', song.id));
+  const found = searchSongs(library, $('songSearch').value);
+  const current = library.songs[state.songId];
+  if (current && !found.includes(current)) found.unshift(current); // the open song stays selectable
+  for (const song of found) sel.add(new Option(displayName(song), song.id));
   sel.value = state.songId || '';
   $('songDelete').disabled = !state.songId;
-  $('songSave').textContent = state.songId ? 'Save copy' : 'Save to library';
+  $('songSave').textContent = state.songId ? 'New version' : 'Save to library';
 }
 
-/** Store the editor in the library (new song unless one is selected). Returns its id, or null without lyrics. */
-function saveEditor(asNew = false) {
+/**
+ * Store the editor in the library. A new song unless one is selected; with versionOf, another
+ * version of that song. Returns its id, or null without lyrics.
+ */
+function saveEditor({ asNew = false, versionOf = null } = {}) {
   const data = editorSong();
   if (!data.lyrics.trim()) { setStatus('Paste lyrics first, then save the song.', true); return null; }
-  const id = !asNew && state.songId ? state.songId : newId();
-  library.songs[id] = { ...library.songs[id], ...data, id, title: songTitle(data), updated: Date.now() };
+  const id = !asNew && !versionOf && state.songId ? state.songId : newId();
+  const family = versionOf ? { group: groupOf(versionOf), ccli: versionOf.ccli || '' } : {};
+  if (versionOf) versionOf.group = family.group;
+  library.songs[id] = { ...library.songs[id], ...family, ...data, id, title: songTitle(data), updated: Date.now() };
   if (!data.title) $('title').value = library.songs[id].title;
   state.songId = id;
   saveLib();
@@ -917,15 +928,22 @@ function saveEditor(asNew = false) {
   return id;
 }
 
+function showSongFields(song = {}) {
+  for (const id of ['title', 'subtitle', 'version']) $(id).value = song[id] || '';
+  $('lyricsText').value = song.lyrics || '';
+  $('trText').value = song.translation || '';
+  $('shareable').checked = !!song.shareable;
+}
+
 /** Autosave: keep the selected library song in step with the editor. */
 function autosave() {
   if (!state.songId || !library.songs[state.songId]) return;
   const data = editorSong();
   const old = library.songs[state.songId];
-  if (['title', 'subtitle', 'lyrics', 'translation', 'timing'].every((k) => (old[k] || '') === (data[k] || ''))) return;
+  if (['title', 'subtitle', 'lyrics', 'translation', 'timing', 'version', 'shareable'].every((k) => (old[k] || '') === (data[k] || ''))) return;
   library.songs[state.songId] = { ...old, ...data, title: data.title || old.title, updated: Date.now() };
   saveLib();
-  if ((old.title || '') !== (data.title || old.title)) renderSongSelect();
+  if (displayName(old) !== displayName(library.songs[state.songId])) renderSongSelect();
 }
 setInterval(autosave, 1500);
 
@@ -934,10 +952,7 @@ function loadSong(id) {
   if (!song) return;
   stopTap();
   state.songId = id;
-  $('title').value = song.title || '';
-  $('subtitle').value = song.subtitle || '';
-  $('lyricsText').value = song.lyrics || '';
-  $('trText').value = song.translation || '';
+  showSongFields(song);
   state.cues = parseLyrics(song.timing || song.lyrics || '').cues;
   state.sections = listSections(song.lyrics || '');
   applyTranslationText(false);
@@ -950,7 +965,7 @@ function selectSong(id) {
   autosave();
   if (id && id === state.songId) { live.songChanged(); return; }
   if (!state.songId && $('lyricsText').value.trim()) {
-    const kept = saveEditor(true); // never lose an unsaved song when switching
+    const kept = saveEditor({ asNew: true }); // never lose an unsaved song when switching
     if (kept) setStatus(`“${library.songs[kept].title}” was saved to the library.`);
   }
   if (id) loadSong(id);
@@ -960,14 +975,21 @@ function selectSong(id) {
 $('songSelect').addEventListener('change', () => selectSong($('songSelect').value || null));
 $('songSave').addEventListener('click', () => {
   autosave();
-  const id = saveEditor(!!state.songId);
-  if (id) { setStatus(`Saved “${library.songs[id].title}”. Further changes are saved automatically.`); live.songChanged(); }
+  const old = library.songs[state.songId];
+  let id;
+  if (old) {
+    const name = (prompt('Name of the new version (e.g. Acoustic, Deutsch, Key of G):', '') || '').trim();
+    if (!name) return;
+    $('version').value = name;
+    id = saveEditor({ versionOf: old });
+  } else id = saveEditor();
+  if (id) { setStatus(`Saved “${displayName(library.songs[id])}”. Further changes are saved automatically.`); live.songChanged(); }
 });
 $('songNew').addEventListener('click', () => {
   autosave();
   stopTap();
   state.songId = null;
-  for (const id of ['title', 'subtitle', 'lyricsText', 'trText']) $(id).value = '';
+  showSongFields();
   state.cues = [];
   state.sections = [];
   $('trInfo').textContent = '';
@@ -986,29 +1008,75 @@ $('songDelete').addEventListener('click', () => {
   renderSongSelect();
   live.songChanged();
 });
-$('libExport').addEventListener('click', () => {
+function exportLibrary(songs, suffix = '') {
+  const data = { app: 'praise-songs-with-subs', version: 1, exported: new Date().toISOString(), ...songs };
+  download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `song-library${suffix}-${new Date().toISOString().slice(0, 10)}.json`);
+}
+$('libExport').addEventListener('click', () => { autosave(); exportLibrary(library); });
+$('libExportFree').addEventListener('click', () => {
   autosave();
-  const data = { app: 'praise-songs-with-subs', version: 1, exported: new Date().toISOString(), ...library };
-  download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `song-library-${new Date().toISOString().slice(0, 10)}.json`);
+  const free = shareable(library);
+  if (!Object.keys(free.songs).length) return setStatus('No song is marked “free to share” yet.', true);
+  exportLibrary(free, '-to-share');
 });
+
+function exportSong(toText, extension, type) {
+  const data = editorSong();
+  if (!data.lyrics.trim()) return setStatus('There are no lyrics to export.', true);
+  const text = toText({ ...library.songs[state.songId], ...data, title: songTitle(data) });
+  download(new Blob([text], { type }), `${baseName()}${data.version ? ` (${data.version.replace(/[\\/:*?"<>|]+/g, ' ')})` : ''}.${extension}`);
+}
+$('songXml').addEventListener('click', () => exportSong(toOpenLyrics, 'xml', 'application/xml'));
+$('songCho').addEventListener('click', () => exportSong(toChordPro, 'cho', 'text/plain'));
+
 $('libImport').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
+  const files = [...e.target.files];
   e.target.value = '';
-  if (!file) return;
-  try {
-    const n = mergeLibrary(library, JSON.parse(await file.text()));
-    saveLib();
-    renderSongSelect();
-    live.songChanged();
-    setStatus(`${n} song${n === 1 ? '' : 's'} imported.`);
-  } catch (err) {
-    setStatus(`Import failed: ${err.message}`, true);
+  if (!files.length) return;
+  autosave();
+  let count = 0, versions = 0, skipped = 0, last = null;
+  const failed = [];
+  for (const file of files) {
+    try {
+      const text = await file.text();
+      if (/\.json$/i.test(file.name)) { count += mergeLibrary(library, JSON.parse(text)); continue; }
+      const result = addSong(library, parseSongFile(file.name, text));
+      last = result.id;
+      if (!result.added) skipped++;
+      else { count++; if (result.asVersion) versions++; }
+    } catch (err) {
+      failed.push(`${file.name}: ${err.message}`);
+    }
   }
+  saveLib();
+  $('songSearch').value = '';
+  renderSongSelect();
+  // Open a single imported song; unsaved work in the editor is kept by selectSong.
+  if (files.length === 1 && last) selectSong(last);
+  else if (state.songId) loadSong(state.songId); // a .json import may have replaced the open song
+  live.songChanged();
+  const note = [versions && `${versions} as a new version`, skipped && `${skipped} already there`].filter(Boolean).join(', ');
+  const summary = `${count} song${count === 1 ? '' : 's'} imported${note ? ` (${note})` : ''}.`;
+  setStatus(failed.length ? `${summary} Import failed for ${failed.join('; ')}` : summary, failed.length > 0);
 });
+
+$('songSearch').addEventListener('input', renderSongSelect);
+
+// Look the song up elsewhere: the link is filled with the title just before it opens.
+const SEARCH_SITES = {
+  findSongSelect: (q) => `https://songselect.ccli.com/search/results?search=${q}`,
+  findHymnary: (q) => `https://hymnary.org/search?qu=${q}`,
+  findWeb: (q) => `https://duckduckgo.com/?q=${q}+lyrics`,
+};
+for (const [id, url] of Object.entries(SEARCH_SITES)) {
+  const link = $(id);
+  const fill = () => { link.href = url(encodeURIComponent($('songSearch').value.trim() || $('title').value.trim())); };
+  for (const ev of ['pointerdown', 'focus', 'click']) link.addEventListener(ev, fill);
+}
 
 // Slides follow the editor while typing.
 let liveTimer = 0;
-for (const id of ['title', 'lyricsText', 'trText']) {
+for (const id of ['title', 'lyricsText', 'trText', 'version']) {
   $(id).addEventListener('input', () => { clearTimeout(liveTimer); liveTimer = setTimeout(() => live.songChanged(), 300); });
 }
 
