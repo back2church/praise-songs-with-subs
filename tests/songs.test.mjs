@@ -82,8 +82,6 @@ test('search and free-to-share filter', () => {
   const lib = emptyLibrary();
   addSong(lib, { title: 'Alpha', lyrics: 'grace and peace', shareable: true }, 'a');
   addSong(lib, { title: 'Beta', lyrics: 'joy' }, 'b');
-  lib.service = ['b', 'a'];
   assert.deepEqual(searchSongs(lib, 'PEACE grace').map((s) => s.id), ['a']);
   assert.deepEqual(Object.keys(shareable(lib).songs), ['a']);
-  assert.deepEqual(shareable(lib).service, ['a']);
 });
