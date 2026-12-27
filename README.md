@@ -73,9 +73,16 @@ Lyric sheets usually print the chorus once. Two ways to get the repeats:
 - **Auto-sync** finds repeats by itself: when the singer returns to lines that the
   sheet lists only once, those lines are added again at the right time.
 
+### Edit lyrics and translation
+
+**Edit line by line** (under the lyrics) opens a panel with every line and its translation side
+by side. A line that is sung several times is listed once and corrected everywhere. Changes show
+in the picture as soon as you leave the field, the timing is kept, and the line being sung is
+marked. Click the time to jump there.
+
 ### Spelling and capitals
 
-**Correct spelling and capitals** (under the lyrics) lists every line that would change, in the
+**Correct spelling** (under the lyrics) lists every line that would change, in the
 lyrics, the translation and the timed lines; untick what should stay. The timing is kept.
 
 - Names of GOD in capitals: GOD, LORD, JESUS, CHRIST; GOTT, HERR, JESUS, CHRISTUS.
@@ -283,6 +290,7 @@ GitHub Pages (`https://<owner>.github.io/praise-songs-with-subs/`). If the first
 | `js/live.js`, `js/slideview.js`, `output.html` | Live operator view and projector window (BroadcastChannel) |
 | `js/library.js` | Song library, versions, search and service order (localStorage) |
 | `js/songs.js` | Import and export of SongSelect, ChordPro and OpenLyrics files |
+| `js/sheet.js` | Editing a lyric sheet line by line |
 | `js/correct.js` | Rules for spelling and capitals |
 | `js/youtube.js` | YouTube player wrapped like a media element |
 | `js/aiserver.js` | Own AI server (OpenAI-compatible API) |

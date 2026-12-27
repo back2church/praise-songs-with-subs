@@ -42,6 +42,11 @@ const SECTION_RE = new RegExp(String.raw`^(?:\[\s*([^\]]+?)\s*\]|((?:${SECTION_W
 /** Is this line a section label ("Chorus", "[Verse 2]")? */
 export const isLabel = (line) => SECTION_RE.test(String(line).trim());
 const LINE_TIMES_RE = new RegExp(String.raw`\s+${TIMES}$`, 'i');
+/** "Holy is the LORD x2" -> ["Holy is the LORD", " x2"] */
+export function splitRepeat(line) {
+  const r = line.match(LINE_TIMES_RE);
+  return r ? [line.slice(0, r.index), r[0]] : [line, ''];
+}
 const times = (a, b) => Math.min(8, Math.max(1, Number(a || b || 1)));
 
 /**

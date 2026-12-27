@@ -1,6 +1,7 @@
 // House rules for lyrics: names of GOD in capitals, titles and pronouns for GOD capitalised,
 // German in Swiss spelling. Works on words only, so the lines and their timing stay as they are.
-import { isLabel, languageScore } from './lyrics.js';
+import { languageScore } from './lyrics.js';
+import { sheetLines, joinSheet } from './sheet.js';
 
 const set = (s) => new Set(s.split(' '));
 
@@ -71,22 +72,18 @@ export function correctLine(line, lang) {
   return { text, check };
 }
 
-/** Split a sheet into the pieces that are text; labels, times and "//" stay outside. */
-function pieces(sheet) {
-  return String(sheet || '').split(/(\r?\n)/).flatMap((raw) => {
-    const line = raw.trim();
-    if (!line || /-->/.test(line) || /^\d+$/.test(line) || /^WEBVTT/.test(line) || /^\[[a-z]+:[^\]]*\]$/i.test(line)) return [{ keep: raw }];
-    const [, head, body, tail] = raw.match(/^(\s*(?:\[\d+:\d+(?:[.:]\d+)?\]\s*)*)(.*?)(\s*)$/s);
-    if (!body || isLabel(body)) return [{ keep: raw }];
-    return [{ keep: head }, ...body.split(/(\s+\/\/\s+)/).map((part, i) => (i % 2 ? { keep: part } : { text: part })), { keep: tail }];
-  });
-}
-
-/** The different lines of text in a sheet, without labels and times. */
-export const textLines = (sheet) => [...new Set(pieces(sheet).filter((p) => p.text).map((p) => p.text))];
+/** The different lines of text in a sheet (lyrics and translations), without labels and times. */
+export const textLines = (sheet) => [...new Set(sheetLines(sheet).flatMap((l) => [l.text, l.tr]).filter(Boolean))];
 
 /** Put corrected lines (Map from -> to) back into a sheet. */
-export const applyCorrections = (sheet, map) => pieces(sheet).map((p) => (p.text != null ? map.get(p.text) ?? p.text : p.keep)).join('');
+export function applyCorrections(sheet, map) {
+  const lines = sheetLines(sheet);
+  for (const l of lines) {
+    if (l.text) l.text = map.get(l.text) ?? l.text;
+    if (l.tr) l.tr = map.get(l.tr) ?? l.tr;
+  }
+  return joinSheet(lines);
+}
 
 /** Language of a line; short or mixed lines count as the language of the whole text. */
 export function lineLanguage(line, whole) {

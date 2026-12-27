@@ -7,6 +7,7 @@ import { initLive } from './live.js';
 import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
 import { cleanVideoTitle, rankLyrics, clearMatch } from './slides.js';
 import { corrections, applyCorrections, textLines } from './correct.js';
+import { editLine, editTranslation } from './sheet.js';
 import { listModels, translateLines, proofreadLines, transcribe, wavBlob, DEFAULT_STYLE, blockedByBrowser } from './aiserver.js';
 
 const $ = (id) => document.getElementById(id);
@@ -635,6 +636,7 @@ function renderCues() {
     li.append(time, texts, stamp, del);
     list.append(li);
   });
+  renderEditor();
 }
 
 /** Set one line's start; with "move following lines" on, later lines keep their spacing. */
@@ -695,6 +697,95 @@ function highlight(current) {
   });
   const li = $('cueList').children[want];
   if (li && !$('cueList').contains(document.activeElement)) li.scrollIntoView({ block: 'nearest' });
+}
+
+// ---------- Line by line editor: lyrics and translation side by side ----------
+
+let editorRows = []; // [{ text, tr, t, li }], every line once
+let editorShown = '';
+
+function renderEditor() {
+  if ($('editor').hidden) return;
+  const cues = state.cues.some((c) => c.text) ? state.cues : parseLyrics($('lyricsText').value).cues;
+  const rows = [];
+  for (const c of cues) if (c.text && !rows.some((r) => r.text === c.text)) rows.push({ text: c.text, tr: c.tr || '', t: c.t });
+  const key = JSON.stringify(rows);
+  if (key === editorShown) return; // keep the cursor where it is
+  editorShown = key;
+  editorRows = rows;
+  $('editRows').textContent = '';
+  for (const row of rows) {
+    row.li = document.createElement('li');
+    const jump = Object.assign(document.createElement('button'), { textContent: row.t == null ? '–' : formatTime(row.t, 0), title: 'Jump to this line', disabled: row.t == null });
+    jump.addEventListener('click', () => { if (state.file && !state.recorder && !state.tap) media.currentTime = row.t; });
+    const field = (label, value, save) => {
+      const el = Object.assign(document.createElement('textarea'), { value, rows: 1 });
+      el.setAttribute('aria-label', `${label}: ${row.text}`);
+      el.addEventListener('input', () => fitHeight(el));
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault(); // Enter goes on to the same field of the next line
+        const next = row.li.nextElementSibling?.querySelectorAll('textarea')[label === 'Lyrics' ? 0 : 1];
+        if (next) next.focus(); else el.blur();
+      });
+      el.addEventListener('change', () => { save(el.value); editorChanged(); });
+      return el;
+    };
+    const text = field('Lyrics', row.text, (value) => {
+      $('lyricsText').value = editLine($('lyricsText').value, state.cues, row.text, value);
+      if (value.trim()) row.text = value.replace(/\s*\/\/\s*/g, ' / ').trim();
+      text.value = row.text; // an empty line is not possible
+      fitHeight(text);
+    });
+    const tr = field('Translation', row.tr, (value) => {
+      const out = editTranslation($('lyricsText').value, $('trText').value, state.cues, row.text, value);
+      $('lyricsText').value = out.lyrics;
+      $('trText').value = out.translation;
+      row.tr = value.trim();
+    });
+    row.li.append(jump, text, tr);
+    $('editRows').append(row.li);
+  }
+  for (const el of $('editRows').querySelectorAll('textarea')) fitHeight(el);
+}
+
+function fitHeight(el) {
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight + 2}px`;
+}
+
+function editorChanged() {
+  if (state.sections.length) state.sections = listSections($('lyricsText').value);
+  editorShown = JSON.stringify(editorRows.map(({ text, tr, t }) => ({ text, tr, t }))); // already on the page
+  showFixes([]);
+  renderCues();
+  refresh();
+  live.songChanged();
+}
+
+function openEditor(open) {
+  if (open && !$('lyricsText').value.trim() && !state.cues.length) return setStatus('Paste the lyrics first.', true);
+  // On small screens the editor covers the picture; a YouTube video may not play behind it.
+  if (open && state.youtube && matchMedia('(max-width: 1100px)').matches) media.pause();
+  $('editor').hidden = !open;
+  document.body.classList.toggle('editing', open);
+  $('editOpen').classList.toggle('active', open);
+  editorShown = '';
+  renderEditor();
+}
+$('editOpen').addEventListener('click', () => openEditor($('editor').hidden));
+$('editClose').addEventListener('click', () => openEditor(false));
+addEventListener('resize', () => { for (const el of $('editRows').querySelectorAll('textarea')) fitHeight(el); });
+
+/** Mark the line being sung, and keep it in view unless somebody is typing. */
+function markEditorRow(cue) {
+  if ($('editor').hidden) return;
+  for (const row of editorRows) {
+    const on = !!cue?.text && row.text === cue.text;
+    if (on === row.li.classList.contains('current')) continue;
+    row.li.classList.toggle('current', on);
+    if (on && !$('editor').contains(document.activeElement)) row.li.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 // ---------- Tap-sync ----------
@@ -1113,7 +1204,9 @@ function frame() {
     if (document.activeElement !== $('seek')) $('seek').value = time;
     $('clock').textContent = `${formatTime(time, 0)} / ${formatTime(media.duration || 0, 0)}`;
   }
-  highlight(activeIndex(state.cues, time));
+  const now = activeIndex(state.cues, time);
+  highlight(now);
+  markEditorRow(state.cues[now]);
   if (state.tap) {
     const cue = state.cues[state.tap.index];
     $('tapNext').hidden = false;
@@ -1260,6 +1353,7 @@ $('songNew').addEventListener('click', () => {
   setStatus('');
   keepUnsaved();
   unloadMedia();
+  openEditor(false);
   state.songId = null;
   showFixes([]);
   showSongFields();

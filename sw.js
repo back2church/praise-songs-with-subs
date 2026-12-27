@@ -40,6 +40,7 @@ const APP_FILES = [
   "js/lyrics.js",
   "js/output.js",
   "js/renderer.js",
+  "js/sheet.js",
   "js/slides.js",
   "js/slideview.js",
   "js/songs.js",

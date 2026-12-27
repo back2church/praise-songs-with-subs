@@ -86,7 +86,7 @@
         <label class="btn">Load file<input type="file" id="lyricsFile" accept=".txt,.lrc,.srt,.vtt,text/plain" hidden></label>
         <button id="applyLyrics" class="primary">Use these lyrics</button>
       </div>
-      <div class="row"><button id="fixText">Correct spelling and capitals</button></div>
+      <div class="row"><button id="editOpen">Edit line by line</button><button id="fixText">Correct spelling</button></div>
       <div id="fixBox" hidden>
         <p class="muted">Untick what should stay as it is.</p>
         <ol id="fixList"></ol>
@@ -382,6 +382,16 @@
       </details>
     <p id="status" class="status" role="status" title="Click to close" hidden></p>
   </aside>
+
+  <section id="editor" aria-label="Edit lyrics and translation" hidden>
+    <header>
+      <h2>Edit lyrics and translation</h2>
+      <button id="editClose" class="primary">Done</button>
+    </header>
+    <p class="muted">A line that is sung several times is changed everywhere. The timing stays.</p>
+    <div class="edit-head"><span></span><span>Lyrics</span><span>Translation</span></div>
+    <ol id="editRows"></ol>
+  </section>
 
   <main id="liveMain" class="live-only">
     <div class="live-top">
