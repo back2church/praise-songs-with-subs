@@ -13,6 +13,8 @@ let media = videoEl; // the audio/video file, or a YouTubeMedia with the same in
 const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 const stage = $('stage');
+const FULL_FRAME = [1920, 1080];
+const YT_BAND = [1920, 360]; // lower third of the stage
 
 const state = {
   cues: [],
@@ -194,6 +196,8 @@ function useYouTube(id) {
     $('ytHost').textContent = '';
   }
   document.body.classList.toggle('youtube', !!id);
+  // YouTube allows nothing in front of its player: the lyrics get their own band below it.
+  [canvas.width, canvas.height] = id ? YT_BAND : FULL_FRAME;
   if (!id) { media = videoEl; return null; }
   if (!videoEl.paused) videoEl.pause();
   const yt = new YouTubeMedia($('ytHost'), id);
@@ -220,7 +224,7 @@ async function loadYouTubeLink() {
   state.file.name = info.title || 'YouTube video';
   yt.info = info;
   if (!$('title').value.trim() && info.title) $('title').value = cleanVideoTitle(info.title, info.author).track || info.title;
-  setStatus(`“${state.file.name}” loaded. Lyrics are shown over the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
+  setStatus(`“${state.file.name}” loaded. Lyrics are shown below the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
   refresh();
   findLyrics({ auto: true });
 }
@@ -850,6 +854,12 @@ function look(forLive = false) {
   };
 }
 
+/** The look for the narrow band under a YouTube video: centred, with text sized for the full stage. */
+function bandLook() {
+  const { bg, style } = look();
+  return { bg: { ...bg, media: state.bgMedia }, style: { ...style, position: 'center', scale: style.scale * 2.4 } };
+}
+
 function frame() {
   if (document.body.dataset.mode === 'live') return requestAnimationFrame(frame);
   const time = state.file ? media.currentTime : 0;
@@ -859,7 +869,7 @@ function frame() {
     bgTime: performance.now() / 1000,
     cues: state.cues,
     lead,
-    ...(state.youtube ? { ...look(), bg: { ...look().bg, transparent: true, media: null } } : look()),
+    ...(state.youtube ? bandLook() : look()),
     title: state.youtube ? '' : $('title').value.trim(),
     subtitle: $('subtitle').value.trim(),
   });

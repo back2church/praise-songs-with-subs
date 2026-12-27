@@ -1,6 +1,6 @@
 // YouTube as a song source: the official IFrame player, wrapped so it behaves like an
 // HTMLMediaElement (currentTime, duration, paused, play(), pause(), events).
-// Lyrics are drawn on a transparent canvas above the player; the video itself is never copied.
+// YouTube's terms allow nothing in front of the player, so lyrics are drawn below it; the video is never copied.
 
 /** Video id from a YouTube link (watch, youtu.be, shorts, embed, live, music) or a bare id. */
 export function parseYouTubeId(input) {

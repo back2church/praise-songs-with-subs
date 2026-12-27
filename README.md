@@ -129,11 +129,13 @@ file – use it as a backup or to move songs to the church computer (**Import**)
 
 ## YouTube
 
-Paste a YouTube link under **Song** → *Load*. The video plays under the lyrics and
-the app searches the lyrics automatically (see below). Time or fix lines with *Tap
+Paste a YouTube link under **Song** → *Load*. The video plays with the lyrics below
+it and the app searches the lyrics automatically (see below). Time or fix lines with *Tap
 along*, ⏱ or *Shift all*; present with *Present fullscreen*.
 
-Limits (by YouTube's design and terms): the browser cannot listen to a YouTube
+Limits (by YouTube's design and terms): nothing may cover the player, so the lyrics
+are shown below it (a full-screen lyric video needs your own audio or video file);
+the browser cannot listen to a YouTube
 video, so *Auto-sync* is off, and a video file cannot be exported. Subtitles
 (`.srt`) can be saved. Some owners do not allow their videos to be embedded.
 
