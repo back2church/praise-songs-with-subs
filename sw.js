@@ -29,6 +29,7 @@ const APP_FILES = [
   "icons/icon-512.png",
   "icons/icon-maskable-512.png",
   "icons/icon.svg",
+  "icons/logo.png",
   "index.html",
   "js/aiserver.js",
   "js/app.js",

@@ -16,6 +16,8 @@ Live at **https://back2church.github.io/praise-songs-with-subs/**
 
 ## How it works
 
+The steps open one at a time. On a phone, buttons replace the keys for tapping.
+
 1. **Song** – choose an audio or video file (MP3, M4A, WAV, MP4, …).
 2. **Lyrics** – paste the text (one line per screen) or load a
    `.txt`, `.lrc`, `.srt` or `.vtt` file. Timestamps are used if present.
@@ -37,7 +39,7 @@ Live at **https://back2church.github.io/praise-songs-with-subs/**
    of your own, text colour, font (12 free fonts built in), ALL CAPS, size and
    position (upper third, centre, lower third).
    Save any look as a named **template** (kept in this browser) and re-apply it later.
-5. **Show & export** – present fullscreen, or export a video file
+5. **Full screen** (below the picture) to present, or **Save as a file**: export a video file
    (MP4 where the browser supports it, otherwise WebM; recorded in real time).
    Timing can be saved as `.lrc` (reload it later) or as `.srt` subtitles.
 
@@ -126,7 +128,7 @@ the bottom* (Look) also gives the congregation a hint of the next line.
 Songs (lyrics, translation, timing) are saved in this browser and saved again
 automatically while you edit. Search them by title, author or words.
 
-**Versions.** Open a song and click *New version* (e.g. *Acoustic*,
+**Versions.** Open a song, open *Versions, import and sharing* and click *New version* (e.g. *Acoustic*,
 *Deutsch*). Versions are listed as `Title (version)`.
 
 **Import** (several files at once):
@@ -142,8 +144,8 @@ words becomes a new version.
 
 **Export** all songs (`.json`), or the open song as OpenLyrics or ChordPro.
 
-**Sharing.** Tick *Free to share* for public-domain and own songs, then export
-*Free-to-share (.json)* and send the file. Others load it with *Import*.
+**Sharing.** Tick *Free to share* for public-domain and own songs, then use
+*Export songs that are free to share* and send the file. Others load it with *Import*.
 
 **CCLI.** CCLI no longer accepts new partners for the SongSelect API, so the app
 cannot connect to it directly: download the song in SongSelect and import the file.
@@ -152,7 +154,7 @@ cannot connect to it directly: download the song in SongSelect and import the fi
 
 Paste a YouTube link under **Song** → *Load*. The video plays with the lyrics below
 it and the app searches the lyrics automatically (see below). Time or fix lines with *Tap
-along*, ⏱ or *Shift all*; present with *Present fullscreen*.
+along*, ⏱ or *Shift all*; present with *Full screen*.
 
 If the video distracts, scroll (or swipe) down on the lyrics, press **V** or click
 *Small video*: the lyrics fill the picture and the video moves to a small corner.

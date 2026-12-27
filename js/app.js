@@ -139,7 +139,7 @@ function refresh() {
   $('autoSync').title = state.youtube ? 'Not possible with YouTube: the browser cannot listen to a YouTube video. Use Tap along or “Find lyrics online”.' : '';
   $('present').disabled = !hasMedia || rec;
   $('record').disabled = !hasMedia || !!state.tap || state.busy || !!state.youtube;
-  $('record').title = state.youtube ? 'Not possible with YouTube videos (they cannot be copied). Use “Present fullscreen”, or save subtitles (.srt).' : '';
+  $('record').title = state.youtube ? 'Not possible with YouTube videos (they cannot be copied). Use “Full screen”, or save subtitles (.srt).' : '';
   $('saveLrc').disabled = $('saveSrt').disabled = !hasTimed;
   $('tapSync').textContent = state.tap ? 'Stop tapping' : 'Tap along';
   $('tapSync').classList.toggle('active', !!state.tap);
@@ -153,7 +153,21 @@ function refresh() {
   $('bgColorLabel').style.visibility = plain ? 'visible' : 'hidden';
   $('palette').disabled = $('dim').disabled = plain;
   $('customColors').hidden = plain || $('palette').value !== 'custom';
+  $('startHint').hidden = hasMedia || state.cues.length > 0;
+  const lines = state.cues.filter((c) => c.text);
+  const timed = lines.filter((c) => c.t != null).length;
+  $('stepSongInfo').textContent = $('title').value.trim() || (hasMedia ? state.file.name : '');
+  $('stepLyricsInfo').textContent = lines.length ? `${lines.length} lines` : '';
+  $('stepTimingInfo').textContent = !lines.length ? '' : timed === lines.length ? 'Done' : `${timed} of ${lines.length}`;
 }
+
+/** Open one step of the panel (the others close). */
+function openStep(id) {
+  for (const step of document.querySelectorAll('.step')) step.open = step.id === id;
+}
+$('status').addEventListener('click', () => setStatus(''));
+$('title').addEventListener('input', refresh);
+$('startYt').addEventListener('click', () => { openStep('stepSong'); $('ytUrl').focus(); });
 
 // ---------- Song ----------
 
@@ -167,6 +181,7 @@ $('mediaFile').addEventListener('change', (e) => {
   if (media.src) URL.revokeObjectURL(media.src);
   media.src = URL.createObjectURL(file);
   media.load();
+  openStep(!state.cues.length ? 'stepLyrics' : timedCount() ? 'stepLook' : 'stepTiming');
 });
 
 function bindMedia(m) {
@@ -217,6 +232,7 @@ async function loadYouTubeLink() {
   state.file = { name: 'YouTube video', youtube: true };
   $('mediaName').textContent = 'Choose audio or video file…';
   setStatus('Loading the YouTube video…');
+  if (!state.cues.length) openStep('stepLyrics');
   refresh();
   const [info] = await Promise.all([videoInfo(id), yt.ready.catch(() => null)]);
   if (state.youtube !== yt || yt.error) return refresh();
@@ -332,9 +348,10 @@ function applyLyrics() {
   const meta = parseLrcMeta(text);
   if (meta.ti && !$('title').value) $('title').value = meta.ti;
   if (meta.ar && !$('subtitle').value) $('subtitle').value = meta.ar;
-  setStatus(timed ? `${cues.filter((c) => c.text).length} timed lines loaded.` : `${cues.length} lines loaded (repeats written out). Now set the timing: tap along or auto-sync.`);
+  setStatus(timed ? `${cues.filter((c) => c.text).length} timed lines loaded.` : `${cues.length} lines loaded (repeats written out). ${state.file ? 'Now set the timing: tap along or auto-sync.' : 'Now choose the song file or YouTube video.'}`);
   renderCues();
   refresh();
+  if (document.body.dataset.mode === 'video') openStep(!state.file ? 'stepSong' : timed ? 'stepLook' : 'stepTiming');
 }
 
 // ---------- Translation ----------
@@ -565,6 +582,7 @@ function startTap() {
   }
   if (document.activeElement) document.activeElement.blur();
   state.tap = { index };
+  setStatus('');
   renderTapSections();
   media.currentTime = index > 0 ? Math.max(0, state.cues[index - 1].t - 3) : 0;
   media.play();
@@ -647,6 +665,10 @@ function tapKey(e) {
   }
 }
 
+for (const b of document.querySelectorAll('[data-tap]')) {
+  b.addEventListener('mousedown', (e) => e.preventDefault()); // keep keyboard focus off the button
+  b.addEventListener('click', () => { if (state.tap) tapKey({ key: b.dataset.tap, preventDefault() {} }); });
+}
 $('tapSync').addEventListener('click', () => (state.tap ? (media.pause(), stopTap()) : startTap()));
 
 document.addEventListener('keydown', (e) => {
@@ -765,15 +787,22 @@ $('bgClear').addEventListener('click', () => { clearBg(); refresh(); });
 
 let idleTimer = 0;
 $('present').addEventListener('click', async () => {
-  await stage.requestFullscreen?.().catch(() => {});
+  if (stage.requestFullscreen) await stage.requestFullscreen().catch(() => {});
+  else setPresenting(true);
   media.play();
 });
+/** iPhones have no full screen for web pages: fill the window instead. */
+function setPresenting(on) {
+  document.body.classList.toggle('presenting', on);
+  $('presentClose').hidden = !on;
+}
+$('presentClose').addEventListener('click', (e) => { e.stopPropagation(); setPresenting(false); media.pause(); });
 stage.addEventListener('mousemove', () => {
   stage.classList.remove('idle');
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => stage.classList.add('idle'), 2000);
 });
-stage.addEventListener('click', () => { if (document.fullscreenElement === stage) togglePlay(); });
+stage.addEventListener('click', () => { if (document.fullscreenElement === stage || document.body.classList.contains('presenting')) togglePlay(); });
 
 // ---------- Small YouTube video ----------
 // The player may not be covered or hidden while it plays, but it may be small.
@@ -924,7 +953,7 @@ function frame() {
     const cue = state.cues[state.tap.index];
     $('tapNext').hidden = false;
     $('tapNext').innerHTML = '';
-    if (cue) $('tapNext').append('Space when you hear: ', Object.assign(document.createElement('b'), { textContent: cue.text || '(break)' }));
+    if (cue) $('tapNext').append('Tap when you hear: ', Object.assign(document.createElement('b'), { textContent: cue.text || '(break)' }));
     else $('tapNext').append('End of the lyrics – insert a section (1–9) or press ', Object.assign(document.createElement('b'), { textContent: 'Esc' }), ' to finish.');
   }
   requestAnimationFrame(frame);
@@ -946,7 +975,7 @@ function editorSong() {
     timing: timedCount() ? toLrc(state.cues) : '',
   };
 }
-const songTitle = (s) => s.title || (s.lyrics || '').split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^\[/.test(l)) || 'Untitled song';
+const songTitle = (s) => s.title || parseLyrics(s.lyrics).cues.find((c) => c.text)?.text || 'Untitled song'; // else the first sung line
 
 function renderSongSelect() {
   const sel = $('songSelect');
@@ -956,8 +985,10 @@ function renderSongSelect() {
   if (current && !found.includes(current)) found.unshift(current); // the open song stays selectable
   for (const song of found) sel.add(new Option(displayName(song), song.id));
   sel.value = state.songId || '';
-  $('songDelete').disabled = !state.songId;
-  $('songSave').textContent = state.songId ? 'New version' : 'Save to library';
+  $('songDelete').disabled = $('songVersion').disabled = !state.songId;
+  $('songSave').disabled = !!state.songId; // a saved song saves itself
+  $('songSave').textContent = state.songId ? 'Saved' : 'Save song';
+  $('songSearch').hidden = Object.keys(library.songs).length < 6;
 }
 
 /**
@@ -1023,17 +1054,20 @@ function selectSong(id) {
 }
 
 $('songSelect').addEventListener('change', () => selectSong($('songSelect').value || null));
-$('songSave').addEventListener('click', () => {
+function savedMessage(id) {
+  if (!id) return;
+  setStatus(`Saved “${displayName(library.songs[id])}”. Further changes are saved automatically.`);
+  live.songChanged();
+}
+$('songSave').addEventListener('click', () => savedMessage(saveEditor()));
+$('songVersion').addEventListener('click', () => {
   autosave();
   const old = library.songs[state.songId];
-  let id;
-  if (old) {
-    const name = (prompt('Name of the new version (e.g. Acoustic, Deutsch, Key of G):', '') || '').trim();
-    if (!name) return;
-    $('version').value = name;
-    id = saveEditor({ versionOf: old });
-  } else id = saveEditor();
-  if (id) { setStatus(`Saved “${displayName(library.songs[id])}”. Further changes are saved automatically.`); live.songChanged(); }
+  if (!old) return;
+  const name = (prompt('Name of the new version (e.g. Acoustic, Deutsch, Key of G):', '') || '').trim();
+  if (!name) return;
+  $('version').value = name;
+  savedMessage(saveEditor({ versionOf: old }));
 });
 $('songNew').addEventListener('click', () => {
   autosave();
@@ -1157,6 +1191,8 @@ function setMode(mode) {
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.mode === mode));
   try { localStorage.setItem('psws-mode', mode); } catch { /* storage unavailable */ }
   if (mode === 'live') {
+    setPresenting(false);
+    if ($('stepSong').open || $('stepTiming').open || $('stepSave').open) openStep('stepLyrics');
     if (!media.paused) media.pause();
     stopTap();
     live.activate();
