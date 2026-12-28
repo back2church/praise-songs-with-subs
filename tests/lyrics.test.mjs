@@ -292,11 +292,11 @@ import { loadLibrary, saveLibrary, mergeLibrary } from '../js/library.js';
 test('library load/save/merge', () => {
   const mem = { data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = v; } };
   const lib = loadLibrary(mem);
-  assert.deepEqual(lib, { songs: {}, service: [] });
+  assert.deepEqual(lib, { songs: {}, sets: {}, set: null, deleted: {} });
   lib.songs.a = { id: 'a', title: 'A', lyrics: 'x' };
-  lib.service = ['a', 'gone'];
+  lib.sets.s = { id: 's', songs: ['a', 'gone'] };
   assert.equal(saveLibrary(lib, mem), true);
-  assert.deepEqual(loadLibrary(mem).service, ['a']);
+  assert.deepEqual(loadLibrary(mem).sets.s.songs, ['a']);
   assert.equal(mergeLibrary(lib, { songs: { b: { title: 'B', lyrics: 'y' }, bad: { title: 'no lyrics' } } }), 1);
   assert.equal(lib.songs.b.id, 'b');
   assert.throws(() => mergeLibrary(lib, { nope: 1 }));

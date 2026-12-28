@@ -33,7 +33,8 @@
         <button id="songSave">Save song</button>
         <button id="songNew">New song</button>
       </div>
-      <p class="muted">Songs are kept in this browser on this device only. Make a backup now and then with “Export all” below.</p>
+      <p class="muted"><span id="folderInfo"></span> <button id="folderChoose" class="link" hidden>Choose a folder</button></p>
+      <button id="folderAllow" class="primary" hidden>Open the song folder</button>
       <details>
         <summary>Versions, import and sharing</summary>
         <div class="row">
@@ -54,6 +55,29 @@
         </div>
         <button id="songDelete" disabled>Delete this song</button>
       </details>
+    </section>
+
+    <section class="songs sets">
+      <h2>Sets</h2>
+      <div class="row">
+        <select id="setSelect" aria-label="Set"><option value="">No set open</option></select>
+        <button id="setNew" class="narrow">New set</button>
+      </div>
+      <div id="setEdit" hidden>
+        <div class="row">
+          <input type="date" id="setDate" aria-label="Date of the set">
+          <input type="text" id="setName" placeholder="Name (optional)" aria-label="Name of the set">
+        </div>
+        <ol id="setList" class="song-list"></ol>
+        <div class="row">
+          <select id="setAdd" aria-label="Add a song to the set"><option value="">+ Add a song…</option></select>
+          <button id="setAddCurrent" class="narrow">+ This song</button>
+        </div>
+        <div class="row">
+          <button id="setPlay" class="primary">▶ Play set</button>
+          <button id="setDelete" class="narrow">Delete set</button>
+        </div>
+      </div>
     </section>
 
     <details class="step" name="step" id="stepSong" open>
@@ -346,7 +370,7 @@
         </label>
         <div id="aiServerFields">
           <label class="field">Server address
-            <input type="url" id="aiUrl" placeholder="https://mac-mini.your-tailnet.ts.net">
+            <input type="url" id="aiUrl" value="http://localhost:11434" placeholder="https://mac-mini.your-tailnet.ts.net">
           </label>
           <div class="grid">
             <label>Model
@@ -377,8 +401,9 @@
         </div>
         <div class="row">
           <button id="aiTest">Test connection</button>
+          <button id="aiLink">Copy setup link</button>
         </div>
-        <p id="aiInfo" class="muted">Setup guide: <a href="https://github.com/back2church/praise-songs-with-subs#use-your-own-ai-server" target="_blank" rel="noopener">own AI server</a>. Settings and key stay in this browser.</p>
+        <p id="aiInfo" class="muted">Setup guide: <a href="https://github.com/back2church/praise-songs-with-subs#use-your-own-ai-server" target="_blank" rel="noopener">own AI server</a>. Settings and key stay in this browser. The setup link fills in these settings (without the key) on another computer: send it only to people who may use your AI.</p>
       </details>
     <p id="status" class="status" role="status" title="Click to close" hidden></p>
   </aside>
@@ -408,8 +433,8 @@
     </div>
     <div class="live-body">
       <div class="service">
-        <h3>Service</h3>
-        <ol id="serviceList"></ol>
+        <h3 id="serviceTitle">Set</h3>
+        <ol id="serviceList" class="song-list"></ol>
         <p id="serviceEmpty" class="muted">Add songs in the order they are sung.</p>
         <button id="serviceAddCurrent">+ Add the song in the editor</button>
         <select id="serviceAdd" aria-label="Add a song from the library"><option value="">+ Add from library…</option></select>
@@ -435,13 +460,14 @@
           <button id="startYt">Use a YouTube link</button>
         </div>
       </div>
-      <div id="stageTools" class="yt-only"><label class="yt-size">Video size <input type="range" data-video-size min="0" max="1" step="0.01"></label></div>
+      <div id="stageTools"><span class="set-only set-bar"><button data-set-step="-1" title="Previous song (P)">◀</button> <span data-set-now></span> <button data-set-step="1" title="Next song (N)">▶</button></span><label class="yt-size yt-only">Video size <input type="range" data-video-size min="0" max="1" step="0.01"></label></div>
       <button id="presentClose" aria-label="Leave full screen" hidden>Close</button>
     </div>
     <div id="transport">
       <button id="play" disabled aria-label="Play / pause">▶</button>
       <input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled>
       <span id="clock">0:00 / 0:00</span>
+      <span class="set-only set-bar"><button data-set-step="-1" title="Previous song (P)" aria-label="Previous song">◀</button> <span data-set-now></span> <button data-set-step="1" title="Next song (N)" aria-label="Next song">▶</button></span>
       <label class="yt-size yt-only" title="Or scroll on the lyrics, or press + and −. V switches to the smallest size and back.">Video size <input type="range" data-video-size min="0" max="1" step="0.01"></label>
       <button id="present" class="primary" disabled>Full screen</button>
     </div>

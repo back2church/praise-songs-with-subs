@@ -1,7 +1,11 @@
 import { parseLyrics, parseLrcMeta, listSections, retimeFrom, splitTranslation, pairTranslation, applyTranslations, translationsOf, guessLanguage, translationJob, parseTime, formatTime, activeIndex, toLrc, toSrt, alignLyrics, wordsToCues } from './lyrics.js';
 import { THEMES, PALETTES, customPalette } from './backgrounds.js';
 import { drawFrame } from './renderer.js';
-import { loadLibrary, saveLibrary, newId, searchSongs, mergeLibrary, addSong, displayName, groupOf, shareable } from './library.js';
+import { loadLibrary, saveLibrary, newId, searchSongs, mergeLibrary, addSong, displayName, groupOf, shareable, currentSet, removeSong, playable } from './library.js';
+import { initSets } from './sets.js';
+import { keepFile, keptFile, dropFile, keepHandle, keptHandle } from './files.js';
+import { SongFolder, canUseFolder } from './folder.js';
+import { setupLink, readSetup, SETUP_FIELDS } from './setup.js';
 import { parseSongFile, toOpenLyrics, toChordPro } from './songs.js';
 import { initLive } from './live.js';
 import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
@@ -31,7 +35,10 @@ const state = {
   songId: null, // library song shown in the editor (null = not saved yet)
   youtube: null, // YouTubeMedia while the song comes from YouTube
   videoId: null, // its video id; stored with the song
+  mediaName: '', // name of the song's own audio/video file; the file itself is kept in the browser
 };
+
+let setPlay = null; // { index, id, started } while a set is played
 
 // ---------- Settings (remembered between visits) ----------
 
@@ -184,14 +191,30 @@ $('mediaFile').addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
   stopTap();
-  useYouTube(null);
-  state.file = file;
-  $('mediaName').textContent = file.name;
-  if (media.src) URL.revokeObjectURL(media.src);
-  media.src = URL.createObjectURL(file);
-  media.load();
+  stopSet();
+  useFile(file);
+  if (state.songId) rememberFile(state.songId);
   openStep(!state.cues.length ? 'stepLyrics' : timedCount() ? 'stepLook' : 'stepTiming');
 });
+
+/** Play an audio or video file; resolves when it is ready (or cannot be played). */
+function useFile(file) {
+  useYouTube(null);
+  $('ytUrl').value = '';
+  state.file = file;
+  state.mediaName = file.name;
+  $('mediaName').textContent = file.name;
+  if (videoEl.src) URL.revokeObjectURL(videoEl.src);
+  videoEl.src = URL.createObjectURL(file);
+  videoEl.load();
+  return new Promise((resolve) => { for (const ev of ['loadedmetadata', 'error']) videoEl.addEventListener(ev, resolve, { once: true }); });
+}
+
+/** Keep the file with its song, so that the song can be played again another day. */
+function rememberFile(songId) {
+  if (!(state.file instanceof File)) return;
+  keepFile(songId, state.file).catch(() => setStatus(`“${state.file?.name}” is too big to be kept in this browser. Choose it again next time.`, true));
+}
 
 function bindMedia(m) {
   m.addEventListener('loadedmetadata', () => {
@@ -207,13 +230,23 @@ function bindMedia(m) {
     else if (state.file) setStatus(`This browser cannot play “${state.file.name}”. Try MP3, M4A, WAV or MP4.`, true);
   });
   for (const ev of ['play', 'pause', 'ended']) m.addEventListener(ev, refresh);
+  m.addEventListener('play', () => { $('seek').max = m.duration || 1; }); // YouTube may know it only now
+  // In a set, the next song follows; a song that cannot be played is passed over.
+  m.addEventListener('ended', () => { if (setPlay?.started && m === media) stepSet(1); });
+  m.addEventListener('error', () => { if (setPlay?.started && m === media) stepSet(1); });
 }
 bindMedia(videoEl);
 
 // ---------- YouTube ----------
 
 /** Switch the song source to a YouTube video (id), or back to files (null). */
-function useYouTube(id) {
+function useYouTube(id, { reuse = false } = {}) {
+  state.mediaName = '';
+  if (id && reuse && state.youtube?.player?.cueVideoById) {
+    state.youtube.change(id);
+    state.videoId = id;
+    return state.youtube;
+  }
   if (state.youtube) {
     state.youtube.destroy();
     state.youtube = null;
@@ -267,23 +300,33 @@ document.addEventListener('visibilitychange', () => {
 
 $('ytLoad').addEventListener('click', () => loadYouTubeLink());
 $('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadYouTubeLink(); });
+$('ytUrl').addEventListener('paste', () => setTimeout(() => { // a pasted link needs no click on Load
+  const id = parseYouTubeId($('ytUrl').value);
+  if (id && id !== state.youtube?.id && document.body.dataset.mode === 'video') loadYouTubeLink();
+}));
 
 /** Load the video in the link field. For a saved song (`saved`) only the video is loaded, its lyrics are there. */
 async function loadYouTubeLink({ saved = false } = {}) {
   const id = parseYouTubeId($('ytUrl').value);
   if (!id) return setStatus('That is not a YouTube link. Copy the address of the video, e.g. https://www.youtube.com/watch?v=…', true);
   stopTap();
-  const yt = useYouTube(id);
+  if (!saved) stopSet();
+  const yt = useYouTube(id, { reuse: saved });
   state.file = { name: 'YouTube video', youtube: true };
   $('mediaName').textContent = 'Choose audio or video file…';
   if (!saved) setStatus('Loading the YouTube video…');
   if (!saved && !state.cues.length) openStep('stepLyrics');
   refresh();
-  const [info] = await Promise.all([videoInfo(id), yt.ready.catch(() => null)]);
-  if (state.youtube !== yt || yt.error) return refresh();
+  const looking = videoInfo(id);
+  if (saved) { // ready as soon as the player is; the name can follow
+    looking.then((info) => { if (state.youtube === yt && yt.id === id) yt.info = info; });
+    await yt.ready.catch(() => null);
+    return refresh();
+  }
+  const [info] = await Promise.all([looking, yt.ready.catch(() => null)]);
+  if (state.youtube !== yt || yt.id !== id || yt.error) return refresh();
   state.file.name = info.title || 'YouTube video';
   yt.info = info;
-  if (saved) return refresh();
   if (!$('title').value.trim() && info.title) $('title').value = cleanVideoTitle(info.title, info.author).track || info.title;
   setStatus(`“${state.file.name}” loaded. Lyrics are shown below the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
   refresh();
@@ -797,6 +840,7 @@ function startTap() {
     state.cues = state.cues.filter((c) => c.text).map((c) => ({ t: null, text: c.text }));
     index = 0;
   }
+  stopSet();
   if (document.activeElement) document.activeElement.blur();
   state.tap = { index };
   setStatus('');
@@ -899,6 +943,7 @@ document.addEventListener('keydown', (e) => {
     togglePlay();
   }
   if (e.key.toLowerCase() === 'v' && state.youtube && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) setVideoSize(videoSize > 0 ? 0 : largeSize);
+  if (setPlay && /^[np]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) stepSet(e.key.toLowerCase() === 'n' ? 1 : -1);
   if (/^[+\-−]$/.test(e.key) && state.youtube && !e.metaKey && !e.ctrlKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) setVideoSize(videoSize + (e.key === '+' ? 0.1 : -0.1));
 });
 
@@ -1110,6 +1155,7 @@ async function startRecording() {
   const mimeType = window.MediaRecorder && MIME_TYPES.find((m) => MediaRecorder.isTypeSupported(m));
   if (!mimeType) return setStatus('This browser cannot record video. Please use a current Chrome, Edge or Firefox.', true);
   stopTap();
+  stopSet();
   const [w, h] = $('resolution').value.split('x').map(Number);
   canvas.width = w;
   canvas.height = h;
@@ -1220,7 +1266,10 @@ function frame() {
 // ---------- Song library ----------
 
 let library = loadLibrary();
-const saveLib = () => { if (!saveLibrary(library)) setStatus('This browser does not allow saving (private window or storage full).', true); };
+const saveLib = () => {
+  if (!saveLibrary(library)) setStatus('This browser does not allow saving (private window or storage full).', true);
+  writeFolderSoon();
+};
 
 function editorSong() {
   return {
@@ -1231,7 +1280,8 @@ function editorSong() {
     version: $('version').value.trim(),
     shareable: $('shareable').checked,
     timing: timedCount() ? toLrc(state.cues) : '',
-    youtube: state.videoId || '',
+    youtube: parseYouTubeId($('ytUrl').value) || state.videoId || '', // also a link that was not loaded yet
+    media: state.mediaName,
   };
 }
 const songTitle = (s) => s.title || parseLyrics(s.lyrics).cues.find((c) => c.text)?.text || 'Untitled song'; // else the first sung line
@@ -1259,9 +1309,10 @@ function saveEditor({ asNew = false, versionOf = null } = {}) {
   if (!data.lyrics.trim()) { setStatus('Paste lyrics first, then save the song.', true); return null; }
   const id = !asNew && !versionOf && state.songId ? state.songId : newId();
   const family = versionOf ? { group: groupOf(versionOf), ccli: versionOf.ccli || '' } : {};
-  if (versionOf) versionOf.group = family.group;
+  if (versionOf) { versionOf.group = family.group; versionOf.updated = Date.now(); }
   library.songs[id] = { ...library.songs[id], ...family, ...data, id, title: songTitle(data), updated: Date.now() };
   if (!data.title) $('title').value = library.songs[id].title;
+  if (state.songId !== id) rememberFile(id);
   state.songId = id;
   saveLib();
   navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the songs by itself
@@ -1281,7 +1332,7 @@ function autosave() {
   if (!state.songId || !library.songs[state.songId]) return;
   const data = editorSong();
   const old = library.songs[state.songId];
-  if (['title', 'subtitle', 'lyrics', 'translation', 'timing', 'version', 'shareable', 'youtube'].every((k) => (old[k] || '') === (data[k] || ''))) return;
+  if (['title', 'subtitle', 'lyrics', 'translation', 'timing', 'version', 'shareable', 'youtube', 'media'].every((k) => (old[k] || '') === (data[k] || ''))) return;
   library.songs[state.songId] = { ...old, ...data, title: data.title || old.title, updated: Date.now() };
   saveLib();
   if (displayName(old) !== displayName(library.songs[state.songId])) renderSongSelect();
@@ -1292,29 +1343,47 @@ function loadSong(id) {
   const song = library.songs[id];
   if (!song) return;
   stopTap();
-  // A video that was only just loaded may be meant for this song; the video of another song is not.
-  const keepVideo = !song.youtube && !state.songId && !$('lyricsText').value.trim();
+  if (setPlay && setPlay.id !== id) stopSet();
+  // Something that was only just loaded may be meant for this song; the video or file of another song is not.
   const video = parseYouTubeId(song.youtube);
-  if ((state.videoId || video) && !keepVideo && state.videoId !== video) unloadMedia();
+  const keep = !playable(song) && !state.songId && !$('lyricsText').value.trim();
+  if (video) {
+    $('ytUrl').value = `https://youtu.be/${video}`;
+    if (state.videoId !== video || state.youtube?.id !== video) {
+      if (!media.paused) media.pause();
+      state.file = null; // loadSavedMedia() puts the new video into the same player
+      state.videoId = video;
+      state.mediaName = '';
+    }
+  } else if (!keep) {
+    unloadMedia();
+    state.mediaName = song.media || '';
+  }
   state.songId = id;
   showFixes([]);
   showSongFields(song);
   state.cues = parseLyrics(song.timing || song.lyrics || '').cues;
   state.sections = listSections(song.lyrics || '');
   applyTranslationText(false);
-  if (video) {
-    $('ytUrl').value = `https://youtu.be/${video}`;
-    state.videoId = video;
-    loadSavedVideo();
-  }
+  loadSavedMedia();
   renderCues();
   renderSongSelect();
   refresh();
 }
 
-/** Load the video of the open song; live slides do not need it, so there it waits. */
-function loadSavedVideo() {
-  if (state.videoId && !state.youtube && document.body.dataset.mode === 'video') loadYouTubeLink({ saved: true });
+/** Load the video or file of the open song; live slides do not need it, so there it waits. */
+let mediaLoading = Promise.resolve();
+function loadSavedMedia() {
+  if (state.file || document.body.dataset.mode !== 'video') return;
+  if (state.videoId) mediaLoading = loadYouTubeLink({ saved: true });
+  else if (state.mediaName) mediaLoading = loadKeptFile(state.songId, state.mediaName);
+}
+
+async function loadKeptFile(songId, name) {
+  const file = await keptFile(songId).catch(() => null);
+  if (state.songId !== songId || state.file || state.mediaName !== name) return;
+  if (!file) return setStatus(`The file “${name}” is not in this browser. Choose it again under “Song”.`, true);
+  await useFile(file);
 }
 
 /** Never lose an unsaved song when switching to another one. */
@@ -1329,16 +1398,21 @@ function selectSong(id) {
   if (id && id === state.songId) { live.songChanged(); return; }
   keepUnsaved();
   if (id) loadSong(id);
+  sets.render();
   live.songChanged();
 }
 
 $('songSelect').addEventListener('change', () => selectSong($('songSelect').value || null));
 function savedMessage(id) {
   if (!id) return;
-  setStatus(`Saved “${displayName(library.songs[id])}”. Further changes are saved automatically.`);
+  setStatus(`Saved “${displayName(library.songs[id])}”${folder && folderOpen ? ` in the folder “${folder.name}”` : ''}. Further changes are saved automatically.`);
+  sets.render();
   live.songChanged();
 }
-$('songSave').addEventListener('click', () => savedMessage(saveEditor()));
+$('songSave').addEventListener('click', async () => {
+  if ($('lyricsText').value.trim()) await askForFolder(); // the first time: where on the computer?
+  savedMessage(saveEditor());
+});
 $('songVersion').addEventListener('click', () => {
   autosave();
   const old = library.songs[state.songId];
@@ -1351,6 +1425,7 @@ $('songVersion').addEventListener('click', () => {
 $('songNew').addEventListener('click', () => {
   autosave();
   setStatus('');
+  stopSet();
   keepUnsaved();
   unloadMedia();
   openEditor(false);
@@ -1368,12 +1443,13 @@ $('songNew').addEventListener('click', () => {
 });
 $('songDelete').addEventListener('click', () => {
   const song = library.songs[state.songId];
-  if (!song || !confirm(`Delete “${song.title}” from the library? It stays in the editor until you start a new song.`)) return;
-  delete library.songs[state.songId];
-  library.service = library.service.filter((id) => id !== state.songId);
+  if (!song || !confirm(`Delete “${song.title}” from your songs${folderOpen ? ' and from the song folder' : ''}? It stays in the editor until you start a new song.`)) return;
+  removeSong(library, state.songId);
+  dropFile(state.songId).catch(() => {});
   state.songId = null;
   saveLib();
   renderSongSelect();
+  sets.render();
   live.songChanged();
 });
 function exportLibrary(songs, suffix = '') {
@@ -1419,6 +1495,7 @@ $('libImport').addEventListener('change', async (e) => {
   saveLib();
   $('songSearch').value = '';
   renderSongSelect();
+  sets.render();
   // Open a single imported song; unsaved work in the editor is kept by selectSong.
   if (files.length === 1 && last) selectSong(last);
   else if (state.songId) loadSong(state.songId); // a .json import may have replaced the open song
@@ -1448,6 +1525,91 @@ for (const id of ['title', 'lyricsText', 'trText', 'version']) {
   $(id).addEventListener('input', () => { clearTimeout(liveTimer); liveTimer = setTimeout(() => live.songChanged(), 300); });
 }
 
+/** The song in the editor, saved if it is new; null without lyrics. */
+function addEditor() {
+  autosave();
+  return state.songId || saveEditor();
+}
+
+// ---------- Sets ----------
+
+const sets = initSets({
+  $,
+  lib: () => library,
+  saveLib,
+  selectedId: () => state.songId,
+  addEditor,
+  selectSong,
+  play: (index) => (index == null ? endSet('') : startSet(index)),
+  playingIndex: () => setPlay?.index ?? null,
+  changed: () => { showSetBar(); live.songChanged(); },
+});
+
+let passedOver = [];
+function startSet(index) {
+  passedOver = [];
+  if (document.body.dataset.mode !== 'video') setMode('video');
+  return playSetSong(index, 1);
+}
+
+/** Play song `index` of the open set; songs without video or file are passed over in the direction of `step`. */
+async function playSetSong(index, step) {
+  const songs = currentSet(library)?.songs || [];
+  const id = songs[index];
+  if (!id) {
+    const note = passedOver.length ? ` Passed over: ${passedOver.join(', ')} (no video or sound file that can be played).` : '';
+    return endSet(`The set is finished.${note}`);
+  }
+  stopTap();
+  const me = setPlay = { index, id, started: false };
+  const song = library.songs[id];
+  selectSong(id);
+  showSetBar();
+  let ready = false;
+  if (state.file || playable(song)) {
+    const late = new Promise((resolve) => { setTimeout(resolve, 15000); });
+    await Promise.race([mediaLoading, late]);
+    if (setPlay !== me) return;
+    ready = !!state.file && !media.error && (!state.youtube || !!media.player);
+  }
+  if (!ready) {
+    passedOver.push(displayName(song));
+    return playSetSong(index + step, step);
+  }
+  if (media.currentTime > 0.5) media.currentTime = 0;
+  me.started = true;
+  await media.play().catch(() => {});
+  setTimeout(() => { if (setPlay === me && media.paused && media.currentTime < 0.5) setStatus('The browser did not start the song by itself. Press ▶ to go on.', true); }, 4000);
+}
+
+function stepSet(step) {
+  if (setPlay) playSetSong(Math.max(0, setPlay.index + step), step);
+}
+
+/** No longer follow the set; the song goes on. */
+function stopSet() {
+  if (!setPlay) return;
+  setPlay = null;
+  showSetBar();
+}
+function endSet(text) {
+  if (!media.paused) media.pause();
+  stopSet();
+  setStatus(text);
+}
+
+function showSetBar() {
+  if (setPlay) { // the order may have changed meanwhile
+    const songs = currentSet(library)?.songs || [];
+    if (songs[setPlay.index] !== setPlay.id) setPlay.index = songs.indexOf(setPlay.id);
+    if (setPlay.index < 0) setPlay = null;
+  }
+  document.body.classList.toggle('playing-set', !!setPlay);
+  for (const el of document.querySelectorAll('[data-set-now]')) el.textContent = setPlay ? `Song ${setPlay.index + 1} of ${currentSet(library).songs.length}` : '';
+  sets.render();
+}
+for (const b of document.querySelectorAll('[data-set-step]')) b.addEventListener('click', () => stepSet(Number(b.dataset.setStep)));
+
 // ---------- Live slides ----------
 
 const live = initLive({
@@ -1457,14 +1619,8 @@ const live = initLive({
   selectedId: () => state.songId,
   selectSong,
   editorSong: () => ({ ...editorSong(), title: songTitle(editorSong()) }),
-  addEditorToService() {
-    autosave();
-    const id = state.songId || saveEditor();
-    if (!id) return null;
-    library.service.push(id);
-    saveLib();
-    return id;
-  },
+  addEditor,
+  setChanged: () => sets.touch(),
   look: () => look(true),
   bgFile: () => (state.bgFile ? { blob: state.bgFile, kind: state.bgFile.type.startsWith('video/') ? 'video' : 'image' } : null),
   setStatus,
@@ -1479,8 +1635,9 @@ function setMode(mode) {
     if ($('stepSong').open || $('stepTiming').open || $('stepSave').open) openStep('stepLyrics');
     if (!media.paused) media.pause();
     stopTap();
+    stopSet();
     live.activate();
-  } else { live.deactivate(); loadSavedVideo(); }
+  } else { live.deactivate(); loadSavedMedia(); }
 }
 for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setMode(b.dataset.mode));
 let savedMode = 'video';
@@ -1503,6 +1660,112 @@ $('themeToggle').addEventListener('click', () => {
   setTheme(light);
   try { localStorage.setItem('psws-theme', light ? 'light' : 'dark'); } catch { /* storage unavailable */ }
 });
+
+// ---------- Song folder on the computer ----------
+
+let folder = null; // SongFolder
+let folderOpen = false; // the browser allows using it now
+let folderTimer = 0;
+
+function showFolder() {
+  $('folderInfo').textContent = !canUseFolder()
+    ? 'Songs are kept in this browser on this device only: this browser cannot save into a folder by itself (Chrome and Edge can). “Export all” below makes a backup.'
+    : !folder ? 'Songs are kept in this browser on this device only.'
+      : folderOpen ? `Songs are saved in the folder “${folder.name}”.`
+        : `The browser asks again before it may use the folder “${folder.name}”. Until then, songs are saved in this browser only.`;
+  $('folderChoose').hidden = !canUseFolder();
+  $('folderChoose').textContent = folder ? 'Change' : 'Choose a folder';
+  $('folderAllow').hidden = !folder || folderOpen;
+}
+
+const folderFailed = (err) => setStatus(`The song folder cannot be used (${err.message}). Your songs are still in this browser.`, true);
+
+/** Read the folder, then write what is newer here. */
+async function syncFolder() {
+  if (!folder || !folderOpen) return;
+  autosave();
+  const changed = await folder.read(library);
+  if (changed.length) {
+    saveLib();
+    if (changed.includes(state.songId)) { if (library.songs[state.songId]) { if (!setPlay && !state.tap) loadSong(state.songId); } else state.songId = null; }
+    renderSongSelect();
+    sets.render();
+    live.songChanged();
+  }
+  await folder.write(library);
+}
+
+function writeFolderSoon() {
+  if (!folderOpen) return;
+  clearTimeout(folderTimer);
+  folderTimer = setTimeout(() => folder.write(library).catch(folderFailed), 800);
+}
+
+async function openFolder(ask) {
+  folderOpen = (await folder.permission(ask)) === 'granted';
+  showFolder();
+  await syncFolder();
+}
+
+async function chooseFolder() {
+  let handle;
+  try {
+    handle = await window.showDirectoryPicker({ id: 'songs', mode: 'readwrite', startIn: 'documents' });
+  } catch (err) {
+    if (err.name !== 'AbortError') folderFailed(err);
+    return false;
+  }
+  folder = new SongFolder(handle);
+  keepHandle('songs', handle).catch(() => {});
+  await openFolder(true).catch(folderFailed);
+  return true;
+}
+
+/** "Save as" for the very first song: ask once where songs should go. */
+async function askForFolder() {
+  if (!canUseFolder() || folder) return;
+  try { if (localStorage.getItem('psws-folder-asked')) return; localStorage.setItem('psws-folder-asked', '1'); } catch { return; }
+  setStatus('Choose the folder on your computer where your songs should be saved.');
+  await chooseFolder();
+}
+$('folderChoose').addEventListener('click', async () => { if (await chooseFolder() && folderOpen) setStatus(`Your songs are now saved in the folder “${folder.name}”.`); });
+$('folderAllow').addEventListener('click', () => openFolder(true).catch(folderFailed));
+// Songs changed on another computer arrive when this window is looked at again.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFolder().catch(folderFailed); });
+if (canUseFolder()) {
+  keptHandle('songs').then((handle) => {
+    if (!handle || folder) return;
+    folder = new SongFolder(handle);
+    return openFolder(false);
+  }).catch(() => {});
+}
+showFolder();
+
+// ---------- AI settings from a setup link ----------
+
+$('aiLink').addEventListener('click', async () => {
+  const values = currentValues(SETUP_FIELDS);
+  if (values.aiStyle === DEFAULT_STYLE) delete values.aiStyle;
+  const link = setupLink(location.href, values);
+  try {
+    await navigator.clipboard.writeText(link);
+    setStatus('Setup link copied. Open it once in the browser of the other computer. It contains the address of your AI, but no key.');
+  } catch { prompt('Copy this link:', link); }
+});
+
+function applySetupLink() {
+  const setup = readSetup(location.hash);
+  if (!setup) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!confirm(`Use the AI server ${setup.aiUrl || setup.sttUrl} in this browser?\n\nLyrics you translate or correct are sent there. Only agree if you know who gave you this link.`)) return;
+  applySettings(setup, SETUP_FIELDS);
+  saveSettings();
+  refreshAi();
+  $('aiDetails').open = true;
+  setStatus('AI settings filled in. Press “Test connection” to try them.');
+}
+addEventListener('hashchange', applySetupLink);
+setTimeout(applySetupLink); // after everything is ready
 
 // ---------- Installable app (works offline once opened) ----------
 

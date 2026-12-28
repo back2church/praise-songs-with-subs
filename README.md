@@ -134,24 +134,42 @@ disappear.
 2. Paste or pick a song (**Songs** → library). Slides are made from the sections
    (Verse, Chorus …) in sung order, with the translation under each line.
    *Lines per slide* is under Look.
-3. **Service**: add the songs in order (*+ Add the song in the editor* or from the
-   library). Arrows reorder, × removes.
+3. Choose or create a **set** and add the songs in order (*+ Add the song in the editor*
+   or from the library). Arrows reorder, × removes.
 4. **Open screen window** and put it on the projector (Chrome/Edge place it on the
    second screen by themselves after asking once). Double-click it or press **F**
    for full screen.
 5. Click a slide to show it. Keys: **→ / Space / PageDown** next, **← / PageUp**
    back, **C** clear text (background stays), **B** or **.** black, **Home** first
    slide. Presentation clickers work, also when pressed on the screen window.
-   At the end of a song **Next** continues with the next song of the service.
+   At the end of a song **Next** continues with the next song of the set.
 
 The operator view shows *On screen now* (red) and *Next*. *Show it small at
 the bottom* (Look → Upcoming line) also gives the congregation a hint of the next line.
 
+## Sets
+
+A set is the list of songs for a date, for example next Sunday. *New set* starts with the
+coming Sunday; change the date, give it a name, add songs and put them in order.
+
+**Play set** plays the songs one after the other, also in full screen. **N** and **P** (or the
+arrows) go to the next and previous song. Each song needs a YouTube link or a sound/video file;
+songs without one are passed over and named at the end. The same set is used in *Live slides*.
+
 ## Song library
 
-Songs (lyrics, translation, timing, YouTube link) are saved in this browser and saved again
-automatically while you edit. Every browser and device has its own songs, and deleting the
-browser's website data deletes them: use *Export all* as a backup and to move them. Search them by title, author or words.
+Songs (lyrics, translation, timing, YouTube link) are saved again automatically while you
+edit. Search them by title, author or words.
+
+**Where they are saved.** In Chrome and Edge on a computer the first *Save song* asks for a
+folder. From then on each song is a file in that folder, and the sets are in `Song sets.json`.
+Choose a folder in a cloud drive to use the same songs on another computer. After a restart the
+browser may ask again for access to the folder; *Allow on every visit* stops that.
+
+Safari, Firefox and phones cannot write to a folder. There the songs are only in the browser, and
+deleting its website data deletes them: use *Export all* as a backup and to move them.
+
+Sound and video files are kept in the browser of that computer, not in the folder.
 
 **Versions.** Open a song, open *Versions, import and sharing* and click *New version* (e.g. *Acoustic*,
 *Deutsch*). Versions are listed as `Title (version)`.
@@ -233,6 +251,9 @@ on the Mac mini:
 tailscale serve --bg 11434      # LM Studio: 1234
 ```
 
+If the Mac already serves something else with Tailscale, choose another port so that it is not
+replaced: `tailscale serve --bg --https=8443 11434`.
+
 It prints an address like `https://mac-mini.your-tailnet.ts.net`. Only devices in
 your Tailscale network can open it, and it is https – which the browser requires,
 because this page is https (plain `http://` addresses are blocked, except
@@ -240,8 +261,12 @@ because this page is https (plain `http://` addresses are blocked, except
 
 **3. In the app:** *AI (optional)* → *Translation: Own AI server*, paste the
 address, **Test connection**, pick the model. The *Translation style* text tells
-the AI how to translate (reverent, singable, capitalised names and pronouns of God
+the AI how to translate (reverent, singable, capitalised names and pronouns of GOD
 – edit as you like).
+
+The address of Ollama on the same computer (`http://localhost:11434`) is filled in already.
+*Copy setup link* makes a link that fills in your address and model on another computer. Send it
+privately. It never contains the API key, and it only works for devices that can reach your AI.
 
 Auto-sync can also use a speech server with the OpenAI-compatible
 `/v1/audio/transcriptions` API and word timestamps (e.g.
@@ -288,7 +313,11 @@ GitHub Pages (`https://<owner>.github.io/praise-songs-with-subs/`). If the first
 | `js/backgrounds.js` | Procedural animated backgrounds (pure functions of time) |
 | `js/slides.js` | Slides from sections, LRCLIB ranking, YouTube title cleaning |
 | `js/live.js`, `js/slideview.js`, `output.html` | Live operator view and projector window (BroadcastChannel) |
-| `js/library.js` | Song library, versions, search and service order (localStorage) |
+| `js/library.js` | Song library, versions, search and sets (localStorage) |
+| `js/sets.js` | Panel for planning sets |
+| `js/folder.js` | Songs and sets as files in a folder of the computer |
+| `js/files.js` | Keeps sound and video files in the browser (IndexedDB) |
+| `js/setup.js` | Setup link for the own AI server |
 | `js/songs.js` | Import and export of SongSelect, ChordPro and OpenLyrics files |
 | `js/sheet.js` | Editing a lyric sheet line by line |
 | `js/correct.js` | Rules for spelling and capitals |

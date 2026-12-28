@@ -3,7 +3,7 @@ import { buildSlides, slideName } from './slides.js';
 import { pairTranslation } from './lyrics.js';
 import { drawSlide } from './renderer.js';
 import { SlideView } from './slideview.js';
-import { displayName, sortedSongs } from './library.js';
+import { displayName, sortedSongs, currentSet, newSet, setLabel } from './library.js';
 
 const EDITOR = '__editor__'; // the song in the editor that is not saved in the library yet
 
@@ -19,7 +19,7 @@ const sectionKind = (label) => {
 /**
  * @param app {
  *   $, lib(), saveLib(), selectedId() (library id or null), selectSong(id), editorSong() -> { title, lyrics, translation },
- *   addEditorToService() -> id, look() -> { style, bg }, bgFile() -> { blob, kind } | null, setStatus(text, error)
+ *   addEditor() -> id, setChanged(), look() -> { style, bg }, bgFile() -> { blob, kind } | null, setStatus(text, error)
  * }
  */
 export function initLive(app) {
@@ -51,7 +51,9 @@ export function initLive(app) {
     return slides;
   }
 
-  const serviceIds = () => app.lib().service;
+  const serviceIds = () => currentSet(app.lib())?.songs || [];
+  /** The songs of the open set; without one, a new set for the next Sunday. */
+  const wantSet = () => (currentSet(app.lib()) || newSet(app.lib())).songs;
 
   /** The slide after (step=1) or before (step=-1) the one on screen, crossing into the next/previous song of the service. */
   function neighbour(step) {
@@ -125,6 +127,8 @@ export function initLive(app) {
     list.textContent = '';
     const lib = app.lib();
     const ids = serviceIds();
+    const set = currentSet(lib);
+    $('serviceTitle').textContent = set ? setLabel(set) : 'Set';
     ids.forEach((id, k) => {
       const song = songOf(id) || {};
       const li = document.createElement('li');
@@ -138,9 +142,9 @@ export function initLive(app) {
         return b;
       };
       li.append(name, count,
-        btn('↑', 'Move up', () => { ids.splice(k - 1, 0, ids.splice(k, 1)[0]); app.saveLib(); renderService(); }, k === 0),
-        btn('↓', 'Move down', () => { ids.splice(k + 1, 0, ids.splice(k, 1)[0]); app.saveLib(); renderService(); }, k === ids.length - 1),
-        btn('×', 'Remove from service (stays in the library)', () => { ids.splice(k, 1); app.saveLib(); renderService(); }));
+        btn('↑', 'Move up', () => { ids.splice(k - 1, 0, ids.splice(k, 1)[0]); app.setChanged(); }, k === 0),
+        btn('↓', 'Move down', () => { ids.splice(k + 1, 0, ids.splice(k, 1)[0]); app.setChanged(); }, k === ids.length - 1),
+        btn('×', 'Take out of the set (stays in the library)', () => { ids.splice(k, 1); app.setChanged(); }));
       li.addEventListener('click', () => { app.selectSong(id); });
       list.append(li);
     });
@@ -156,13 +160,12 @@ export function initLive(app) {
     const id = $('serviceAdd').value;
     $('serviceAdd').value = '';
     if (!id) return;
-    serviceIds().push(id);
-    app.saveLib();
-    renderService();
+    wantSet().push(id);
+    app.setChanged();
   });
   $('serviceAddCurrent').addEventListener('click', () => {
-    const id = app.addEditorToService();
-    if (id) renderService();
+    const id = app.addEditor();
+    if (id) { wantSet().push(id); app.setChanged(); }
   });
 
   // ----- Slide grid -----

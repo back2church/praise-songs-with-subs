@@ -59,6 +59,11 @@ export class YouTubeMedia extends EventTarget {
           onReady: () => { this.dispatchEvent(new Event('loadedmetadata')); resolve(this); },
           onStateChange: (e) => {
             this._state = e.data;
+            if (e.data === 5 && this._cued) { // the new video is ready
+              this.dispatchEvent(new Event('loadedmetadata'));
+              this._cued.resolve(this);
+              this._cued = null;
+            }
             if (e.data === YT.PlayerState.PLAYING) {
               // YouTube's own captions would show the lyrics a second time.
               try { this.player.unloadModule('captions'); this.player.unloadModule('cc'); } catch { /* not available */ }
@@ -73,10 +78,23 @@ export class YouTubeMedia extends EventTarget {
             this.error = err;
             this.dispatchEvent(new Event('error'));
             reject(err);
+            this._cued?.reject(err);
+            this._cued = null;
           },
         },
       });
     }));
+  }
+
+  /** Another video in the same player, which keeps the permission to play with sound. */
+  change(id) {
+    this.id = id;
+    this.error = null;
+    this._state = -1;
+    this._pendingSeek = null;
+    this.ready = new Promise((resolve, reject) => { this._cued = { resolve, reject }; });
+    this.ready.catch(() => {});
+    this.player.cueVideoById(id);
   }
 
   get currentTime() {
