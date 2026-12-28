@@ -6,7 +6,9 @@ import { parseSongFile, toOpenLyrics, toChordPro } from './songs.js';
 import { initLive } from './live.js';
 import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
 import { cleanVideoTitle, rankLyrics, clearMatch } from './slides.js';
-import { listModels, translateLines, transcribe, wavBlob, DEFAULT_STYLE, blockedByBrowser } from './aiserver.js';
+import { corrections, applyCorrections, textLines } from './correct.js';
+import { editLine, editTranslation } from './sheet.js';
+import { listModels, translateLines, proofreadLines, transcribe, wavBlob, DEFAULT_STYLE, blockedByBrowser } from './aiserver.js';
 
 const $ = (id) => document.getElementById(id);
 const videoEl = $('media');
@@ -28,11 +30,12 @@ const state = {
   bgFile: null, // the file behind bgMedia (sent to the live screen window)
   songId: null, // library song shown in the editor (null = not saved yet)
   youtube: null, // YouTubeMedia while the song comes from YouTube
+  videoId: null, // its video id; stored with the song
 };
 
 // ---------- Settings (remembered between visits) ----------
 
-const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'fill', 'backing', 'backSize', 'backStrength', 'backColor', 'dim', 'singCue', 'showNext', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
+const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'fill', 'backing', 'backSize', 'backStrength', 'backColor', 'dim', 'singCue', 'showNext', 'nextAlpha', 'nextScale', 'nextColor', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
 const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution', 'aiEngine', 'aiUrl', 'aiModel', 'aiKey', 'aiStyle', 'sttEngine', 'sttUrl', 'sttModel'];
 $('aiStyle').value = DEFAULT_STYLE;
 
@@ -51,6 +54,8 @@ function applySettings(saved, ids) {
     if (el.type === 'checkbox') el.checked = !!saved[id];
     else if (el.tagName !== 'SELECT' || [...el.options].some((o) => o.value === saved[id])) el.value = saved[id];
   }
+  // Looks saved before the upcoming line had its own colour.
+  if (ids.includes('nextColor') && !saved.nextColor && saved.textColor) $('nextColor').value = saved.textColor;
 }
 
 const loadSettings = () => applySettings(readStore('psws-settings'), SETTINGS);
@@ -61,6 +66,7 @@ function saveSettings() {
 }
 
 loadSettings();
+if (/^Natural, reverent and singable where possible\. Keep names and titles of God as written/.test($('aiStyle').value)) $('aiStyle').value = DEFAULT_STYLE; // the earlier default
 for (const id of SETTINGS) $(id).addEventListener('input', () => { saveSettings(); refresh(); });
 
 // ---------- Templates: named sets of the "Look" settings, kept in this browser ----------
@@ -135,8 +141,7 @@ function refresh() {
   $('leadValue').textContent = `${Number($('lead').value).toFixed(1)} s`;
   $('play').disabled = $('seek').disabled = !hasMedia || rec;
   $('tapSync').disabled = !hasMedia || !state.cues.length || rec || state.busy;
-  $('autoSync').disabled = !hasMedia || rec || state.busy || !!state.tap || !!state.youtube;
-  $('autoSync').title = state.youtube ? 'Not possible with YouTube: the browser cannot listen to a YouTube video. Use Tap along or “Find lyrics online”.' : '';
+  $('autoSync').disabled = !hasMedia || rec || state.busy || !!state.tap;
   $('present').disabled = !hasMedia || rec;
   $('record').disabled = !hasMedia || !!state.tap || state.busy || !!state.youtube;
   $('record').title = state.youtube ? 'Not possible with YouTube videos (they cannot be copied). Use “Full screen”, or save subtitles (.srt).' : '';
@@ -155,7 +160,7 @@ function refresh() {
   $('customColors').hidden = plain || $('palette').value !== 'custom';
   const backing = $('backing').value;
   $('backingOptions').hidden = backing !== 'glow' && backing !== 'box';
-  $('backSizeLabel').textContent = backing === 'box' ? 'Size of the box (right = whole picture)' : 'How far the glow reaches';
+  $('backSizeLabel').textContent = backing === 'box' ? 'Space inside the box' : 'How far the glow reaches';
   $('scale').disabled = $('position').disabled = $('fill').checked; // the size follows from the text
   $('startHint').hidden = hasMedia || state.cues.length > 0;
   const lines = state.cues.filter((c) => c.text);
@@ -215,6 +220,7 @@ function useYouTube(id) {
     $('ytHost').textContent = '';
   }
   document.body.classList.toggle('youtube', !!id);
+  state.videoId = id || null;
   [canvas.width, canvas.height] = FULL_FRAME;
   if (!id) { media = videoEl; return null; }
   if (!videoEl.paused) videoEl.pause();
@@ -225,23 +231,59 @@ function useYouTube(id) {
   return yt;
 }
 
-$('ytLoad').addEventListener('click', loadYouTubeLink);
+/** Take the audio/video file or YouTube video out of the player. */
+function unloadMedia() {
+  stopTap();
+  useYouTube(null);
+  if (videoEl.src) {
+    videoEl.pause();
+    URL.revokeObjectURL(videoEl.src);
+    videoEl.removeAttribute('src');
+    videoEl.load();
+  }
+  state.file = null;
+  state.hasVideo = false;
+  const opt = [...$('theme').options].find((o) => o.value === 'source');
+  if (opt) { if ($('theme').value === 'source') $('theme').value = 'aurora'; opt.remove(); }
+  $('mediaFile').value = $('ytUrl').value = '';
+  $('mediaName').textContent = 'Choose audio or video file…';
+  $('seek').value = 0;
+  $('clock').textContent = '0:00 / 0:00';
+}
+
+/** The YouTube sign-in is in another tab: afterwards load the player again, so that it sees the account. */
+let signingIn = false;
+$('ytSignIn').addEventListener('click', () => { signingIn = true; });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !signingIn) return;
+  signingIn = false;
+  if (!state.youtube || !media.paused || state.tap) return;
+  const at = media.currentTime;
+  const { info } = state.youtube;
+  const yt = useYouTube(state.videoId);
+  yt.info = info;
+  yt.ready.then(() => { if (at > 0 && state.youtube === yt) yt.currentTime = at; }, () => {});
+});
+
+$('ytLoad').addEventListener('click', () => loadYouTubeLink());
 $('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadYouTubeLink(); });
 
-async function loadYouTubeLink() {
+/** Load the video in the link field. For a saved song (`saved`) only the video is loaded, its lyrics are there. */
+async function loadYouTubeLink({ saved = false } = {}) {
   const id = parseYouTubeId($('ytUrl').value);
   if (!id) return setStatus('That is not a YouTube link. Copy the address of the video, e.g. https://www.youtube.com/watch?v=…', true);
   stopTap();
   const yt = useYouTube(id);
   state.file = { name: 'YouTube video', youtube: true };
   $('mediaName').textContent = 'Choose audio or video file…';
-  setStatus('Loading the YouTube video…');
-  if (!state.cues.length) openStep('stepLyrics');
+  if (!saved) setStatus('Loading the YouTube video…');
+  if (!saved && !state.cues.length) openStep('stepLyrics');
   refresh();
   const [info] = await Promise.all([videoInfo(id), yt.ready.catch(() => null)]);
   if (state.youtube !== yt || yt.error) return refresh();
   state.file.name = info.title || 'YouTube video';
   yt.info = info;
+  if (saved) return refresh();
   if (!$('title').value.trim() && info.title) $('title').value = cleanVideoTitle(info.title, info.author).track || info.title;
   setStatus(`“${state.file.name}” loaded. Lyrics are shown below the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
   refresh();
@@ -393,6 +435,8 @@ $('trAuto').addEventListener('click', async () => {
       })
       : await browserTranslate(job.lines);
     $('trText').value = job.build(lines);
+    const fixes = corrections(textLines($('trText').value));
+    $('trText').value = applyCorrections($('trText').value, new Map(fixes.map((f) => [f.from, f.to])));
     applyTranslationText();
     setStatus(`Draft translation of ${job.lines.length} lines ready. Please check it in the translation box${$('aiEngine').value === 'server' ? '.' : ' – machine translation is often too literal for songs.'}`);
   } catch (err) {
@@ -414,6 +458,85 @@ function browserTranslate(lines) {
     trWorker.postMessage({ lines, direction: $('trDirection').value });
   });
 }
+
+// ---------- Correct spelling and capitals ----------
+
+let fixes = [];
+
+/** A line with the changed words in bold. */
+function changedWords(from, to) {
+  const el = document.createElement('span');
+  const old = from.split(/\s+/);
+  to.split(/\s+/).forEach((w, i) => {
+    if (i) el.append(' ');
+    el.append(old.includes(w) ? w : Object.assign(document.createElement('b'), { textContent: w }));
+  });
+  return el;
+}
+
+function showFixes(list) {
+  fixes = list;
+  $('fixBox').hidden = !list.length;
+  $('fixList').textContent = '';
+  for (const f of list) {
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: true });
+    f.box = box;
+    const text = document.createElement('span');
+    text.append(changedWords(f.from, f.to));
+    if (f.check) text.append(Object.assign(document.createElement('span'), { className: 'check', textContent: 'Please check. Before: ' + f.from }));
+    const label = document.createElement('label');
+    label.append(box, text);
+    const li = document.createElement('li');
+    li.append(label);
+    $('fixList').append(li);
+  }
+}
+
+$('fixText').addEventListener('click', async () => {
+  // The text boxes and the timed lines, which may have been edited. Lyrics and translation
+  // are looked at separately, because each has its own language.
+  const sung = state.cues.flatMap((c) => String(c.text || '').split('\n')).filter(Boolean);
+  const translated = state.cues.map((c) => c.tr).filter(Boolean);
+  const groups = [[...new Set([...textLines($('lyricsText').value), ...sung])], [...new Set([...textLines($('trText').value), ...translated])]];
+  const title = $('title').value.trim();
+  if (title) groups[0].push(title);
+  if (!groups.flat().length) return setStatus('Paste the lyrics first.', true);
+  $('fixText').disabled = true;
+  let note = '';
+  try {
+    const found = new Map();
+    for (const lines of groups) {
+      let suggested = null;
+      if (lines.length && $('aiEngine').value === 'server' && !note) {
+        try {
+          suggested = await proofreadLines(aiConfig(), lines, { onProgress: (i, n) => setStatus(`Your AI server is reading the text… ${i} of ${n} lines`) });
+        } catch (err) { note = ` Your AI server did not help: ${err.message}`; }
+      }
+      for (const f of corrections(lines, lines.join('\n'), suggested)) if (!found.has(f.from)) found.set(f.from, f);
+    }
+    showFixes([...found.values()]);
+    setStatus((found.size ? `${found.size} line${found.size === 1 ? '' : 's'} to correct. Look through the list, then press “Correct”.` : 'Nothing to correct.') + note, !!note);
+  } finally {
+    $('fixText').disabled = false;
+  }
+});
+$('fixCancel').addEventListener('click', () => { showFixes([]); setStatus(''); });
+$('fixApply').addEventListener('click', () => {
+  const map = new Map(fixes.filter((f) => f.box.checked).map((f) => [f.from, f.to]));
+  const fix = (line) => map.get(line) ?? line;
+  for (const id of ['lyricsText', 'trText']) $(id).value = applyCorrections($(id).value, map);
+  $('title').value = fix($('title').value.trim());
+  for (const c of state.cues) { // the times stay
+    if (c.text) c.text = c.text.split('\n').map(fix).join('\n');
+    if (c.tr) c.tr = fix(c.tr);
+  }
+  if (state.sections.length) state.sections = listSections($('lyricsText').value);
+  showFixes([]);
+  renderCues();
+  refresh();
+  live.songChanged();
+  setStatus(`${map.size} line${map.size === 1 ? '' : 's'} corrected. The timing is unchanged.`);
+});
 
 // ---------- Own AI server ----------
 
@@ -513,6 +636,7 @@ function renderCues() {
     li.append(time, texts, stamp, del);
     list.append(li);
   });
+  renderEditor();
 }
 
 /** Set one line's start; with "move following lines" on, later lines keep their spacing. */
@@ -573,6 +697,95 @@ function highlight(current) {
   });
   const li = $('cueList').children[want];
   if (li && !$('cueList').contains(document.activeElement)) li.scrollIntoView({ block: 'nearest' });
+}
+
+// ---------- Line by line editor: lyrics and translation side by side ----------
+
+let editorRows = []; // [{ text, tr, t, li }], every line once
+let editorShown = '';
+
+function renderEditor() {
+  if ($('editor').hidden) return;
+  const cues = state.cues.some((c) => c.text) ? state.cues : parseLyrics($('lyricsText').value).cues;
+  const rows = [];
+  for (const c of cues) if (c.text && !rows.some((r) => r.text === c.text)) rows.push({ text: c.text, tr: c.tr || '', t: c.t });
+  const key = JSON.stringify(rows);
+  if (key === editorShown) return; // keep the cursor where it is
+  editorShown = key;
+  editorRows = rows;
+  $('editRows').textContent = '';
+  for (const row of rows) {
+    row.li = document.createElement('li');
+    const jump = Object.assign(document.createElement('button'), { textContent: row.t == null ? '–' : formatTime(row.t, 0), title: 'Jump to this line', disabled: row.t == null });
+    jump.addEventListener('click', () => { if (state.file && !state.recorder && !state.tap) media.currentTime = row.t; });
+    const field = (label, value, save) => {
+      const el = Object.assign(document.createElement('textarea'), { value, rows: 1 });
+      el.setAttribute('aria-label', `${label}: ${row.text}`);
+      el.addEventListener('input', () => fitHeight(el));
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault(); // Enter goes on to the same field of the next line
+        const next = row.li.nextElementSibling?.querySelectorAll('textarea')[label === 'Lyrics' ? 0 : 1];
+        if (next) next.focus(); else el.blur();
+      });
+      el.addEventListener('change', () => { save(el.value); editorChanged(); });
+      return el;
+    };
+    const text = field('Lyrics', row.text, (value) => {
+      $('lyricsText').value = editLine($('lyricsText').value, state.cues, row.text, value);
+      if (value.trim()) row.text = value.replace(/\s*\/\/\s*/g, ' / ').trim();
+      text.value = row.text; // an empty line is not possible
+      fitHeight(text);
+    });
+    const tr = field('Translation', row.tr, (value) => {
+      const out = editTranslation($('lyricsText').value, $('trText').value, state.cues, row.text, value);
+      $('lyricsText').value = out.lyrics;
+      $('trText').value = out.translation;
+      row.tr = value.trim();
+    });
+    row.li.append(jump, text, tr);
+    $('editRows').append(row.li);
+  }
+  for (const el of $('editRows').querySelectorAll('textarea')) fitHeight(el);
+}
+
+function fitHeight(el) {
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight + 2}px`;
+}
+
+function editorChanged() {
+  if (state.sections.length) state.sections = listSections($('lyricsText').value);
+  editorShown = JSON.stringify(editorRows.map(({ text, tr, t }) => ({ text, tr, t }))); // already on the page
+  showFixes([]);
+  renderCues();
+  refresh();
+  live.songChanged();
+}
+
+function openEditor(open) {
+  if (open && !$('lyricsText').value.trim() && !state.cues.length) return setStatus('Paste the lyrics first.', true);
+  // On small screens the editor covers the picture; a YouTube video may not play behind it.
+  if (open && state.youtube && matchMedia('(max-width: 1100px)').matches) media.pause();
+  $('editor').hidden = !open;
+  document.body.classList.toggle('editing', open);
+  $('editOpen').classList.toggle('active', open);
+  editorShown = '';
+  renderEditor();
+}
+$('editOpen').addEventListener('click', () => openEditor($('editor').hidden));
+$('editClose').addEventListener('click', () => openEditor(false));
+addEventListener('resize', () => { for (const el of $('editRows').querySelectorAll('textarea')) fitHeight(el); });
+
+/** Mark the line being sung, and keep it in view unless somebody is typing. */
+function markEditorRow(cue) {
+  if ($('editor').hidden) return;
+  for (const row of editorRows) {
+    const on = !!cue?.text && row.text === cue.text;
+    if (on === row.li.classList.contains('current')) continue;
+    row.li.classList.toggle('current', on);
+    if (on && !$('editor').contains(document.activeElement)) row.li.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 // ---------- Tap-sync ----------
@@ -685,7 +898,8 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     togglePlay();
   }
-  if (e.key.toLowerCase() === 'v' && state.youtube && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) $('ytSize').click();
+  if (e.key.toLowerCase() === 'v' && state.youtube && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) setVideoSize(videoSize > 0 ? 0 : largeSize);
+  if (/^[+\-−]$/.test(e.key) && state.youtube && !e.metaKey && !e.ctrlKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) setVideoSize(videoSize + (e.key === '+' ? 0.1 : -0.1));
 });
 
 // ---------- Auto-sync (speech recognition in the browser) ----------
@@ -707,27 +921,38 @@ async function decodeAudio(file) {
   }
 }
 
-$('autoSync').addEventListener('click', async () => {
+$('autoSync').addEventListener('click', () => {
+  if (state.youtube) $('syncFile').click(); // the browser cannot listen to a YouTube video
+  else autoSync(state.file);
+});
+$('syncFile').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) autoSync(file);
+});
+
+async function autoSync(file) {
   const lines = state.cues.filter((c) => c.text.trim()).map((c) => c.text);
   if (timedCount() && !confirm('Replace the current timing with an automatic one?')) return;
   state.busy = true;
   refresh();
   try {
     setStatus('Reading the audio…');
-    const audio = await decodeAudio(state.file);
+    const audio = await decodeAudio(file);
     const words = $('sttEngine').value === 'server'
       ? (setStatus('Your speech server is listening to the song… this can take a few minutes.'),
         await transcribe(sttConfig(), wavBlob(audio), { language: { english: 'en', german: 'de', french: 'fr', italian: 'it', spanish: 'es', portuguese: 'pt' }[$('language').value] || '' }))
       : await browserTranscribe(audio);
     if (!words.length) throw new Error('No singing was recognised in this file.');
     applyAutoSync(words, lines);
+    if (state.youtube) setStatus('Timing found. If the video starts earlier or later than your file, use “Shift all” under “Correct the timing”.');
   } catch (err) {
     setStatus(`Auto-sync failed: ${err.message}`, true);
   } finally {
     state.busy = false;
     refresh();
   }
-});
+}
 
 function browserTranscribe(audio) {
   worker ||= new Worker(new URL('./transcribe-worker.js', import.meta.url), { type: 'module' });
@@ -793,6 +1018,7 @@ let idleTimer = 0;
 $('present').addEventListener('click', async () => {
   if (stage.requestFullscreen) await stage.requestFullscreen().catch(() => {});
   else setPresenting(true);
+  showTools();
   media.play();
 });
 /** iPhones have no full screen for web pages: fill the window instead. */
@@ -801,41 +1027,66 @@ function setPresenting(on) {
   $('presentClose').hidden = !on;
 }
 $('presentClose').addEventListener('click', (e) => { e.stopPropagation(); setPresenting(false); media.pause(); });
-stage.addEventListener('mousemove', () => {
+/** Show the mouse and the size slider for a moment. */
+function showTools() {
   stage.classList.remove('idle');
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => stage.classList.add('idle'), 2000);
-});
+  idleTimer = setTimeout(() => stage.classList.add('idle'), 2500);
+}
+stage.addEventListener('mousemove', showTools);
+$('stageTools').addEventListener('click', (e) => e.stopPropagation()); // a click on the picture is play / pause
 stage.addEventListener('click', () => { if (document.fullscreenElement === stage || document.body.classList.contains('presenting')) togglePlay(); });
 
-// ---------- Small YouTube video ----------
-// The player may not be covered or hidden while it plays, but it may be small.
+// ---------- Size of the YouTube video ----------
+// The player may not be covered or hidden while it plays, but it may be small: 200 x 200 px at least.
 
-function setSmallVideo(small) {
-  document.body.classList.toggle('yt-small', small);
-  $('ytSize').textContent = small ? 'Large video' : 'Small video';
-  try { localStorage.setItem('psws-yt-small', small ? '1' : ''); } catch { /* storage unavailable */ }
+const SMALLEST = 200;
+let videoSize = 0.9; // 0 = as small as YouTube allows, 1 = most of the height
+let largeSize = 0.9; // to return to with V
+try {
+  const saved = localStorage.getItem('psws-yt-size');
+  if (saved != null) videoSize = Math.min(1, Math.max(0, Number(saved) || 0));
+  else if (localStorage.getItem('psws-yt-small')) videoSize = 0;
+} catch { /* storage unavailable */ }
+
+function layoutVideo() {
+  const { clientWidth: w, clientHeight: h } = stage;
+  const widest = Math.max(SMALLEST, Math.min(w, (h * 0.7 * 16) / 9));
+  const width = SMALLEST + (widest - SMALLEST) * videoSize;
+  $('ytHost').style.width = `${width}px`;
+  $('ytHost').style.height = `${Math.max(SMALLEST, (width * 9) / 16)}px`;
 }
-$('ytSize').addEventListener('click', () => setSmallVideo(!document.body.classList.contains('yt-small')));
-let smallVideo = false;
-try { smallVideo = !!localStorage.getItem('psws-yt-small'); } catch { /* storage unavailable */ }
-setSmallVideo(smallVideo);
 
-// Scrolling (or swiping) down on the lyrics makes the video small, up makes it large again.
+function setVideoSize(size) {
+  videoSize = Math.min(1, Math.max(0, size));
+  if (videoSize > 0.1) largeSize = videoSize;
+  for (const el of document.querySelectorAll('[data-video-size]')) el.value = videoSize;
+  layoutVideo();
+  try { localStorage.setItem('psws-yt-size', String(videoSize)); } catch { /* storage unavailable */ }
+}
+for (const el of document.querySelectorAll('[data-video-size]')) {
+  el.addEventListener('input', () => { showTools(); setVideoSize(Number(el.value)); });
+  el.addEventListener('change', () => el.blur()); // the space bar is play / pause again
+}
+setVideoSize(videoSize);
+new ResizeObserver(layoutVideo).observe(stage);
+
+// Scrolling (or swiping) down on the lyrics makes the video smaller, up makes it larger.
 stage.addEventListener('wheel', (e) => {
-  if (!state.youtube || Math.abs(e.deltaY) < 4) return;
+  if (!state.youtube) return;
   e.preventDefault();
-  setSmallVideo(e.deltaY > 0);
+  setVideoSize(videoSize - (e.deltaMode ? e.deltaY * 30 : e.deltaY) / 400);
 }, { passive: false });
 let swipeY = null;
-stage.addEventListener('touchstart', (e) => { swipeY = state.youtube ? e.touches[0].clientY : null; }, { passive: true });
-stage.addEventListener('touchmove', (e) => { if (swipeY != null) e.preventDefault(); }, { passive: false });
-stage.addEventListener('touchend', (e) => {
+stage.addEventListener('touchstart', (e) => { swipeY = state.youtube && !e.target.closest('#stageTools') ? e.touches[0].clientY : null; }, { passive: true });
+stage.addEventListener('touchmove', (e) => {
   if (swipeY == null) return;
-  const moved = swipeY - e.changedTouches[0].clientY;
-  swipeY = null;
-  if (Math.abs(moved) > 30) setSmallVideo(moved > 0);
-});
+  e.preventDefault();
+  const y = e.touches[0].clientY;
+  setVideoSize(videoSize + (y - swipeY) / 250);
+  swipeY = y;
+}, { passive: false });
+stage.addEventListener('touchend', () => { swipeY = null; });
 
 // ---------- Export ----------
 
@@ -912,26 +1163,26 @@ function look(forLive = false) {
   const theme = forLive && $('theme').value === 'source' ? 'aurora' : $('theme').value;
   return {
     bg: { theme, palette: $('palette').value, color: $('bgColor').value, custom: $('palette').value === 'custom' ? customPalette($('customA').value, $('customB').value) : null, media: state.bgMedia || (useSource ? media : null), dim: Number($('dim').value) },
-    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value), fill: $('fill').checked, backing: $('backing').value, backSize: Number($('backSize').value), backStrength: Number($('backStrength').value), backColor: $('backColor').value },
+    style: { font: $('font').value, scale: Number($('scale').value), position: $('position').value, showNext: $('showNext').checked, nextAlpha: Number($('nextAlpha').value), nextScale: Number($('nextScale').value), nextColor: $('nextColor').value, singCue: $('singCue').checked, caps: $('caps').checked, color: $('textColor').value, showTr: $('showTr').checked, trColor: $('trColor').value, trScale: Number($('trScale').value), fill: $('fill').checked, backing: $('backing').value, backSize: Number($('backSize').value), backStrength: Number($('backStrength').value), backColor: $('backColor').value },
   };
 }
 
 /**
- * The look beside a YouTube video. YouTube allows nothing in front of its player, so the lyrics
- * stand in a band below it, or (small video) use the stage with the player in the corner.
+ * The look with a YouTube video. YouTube allows nothing in front of its player, so the lyrics
+ * use the part of the stage below it.
  */
 function youtubeLook() {
-  const small = document.body.classList.contains('yt-small');
   const { clientWidth: w, clientHeight: h } = canvas;
   const height = w ? Math.round((canvas.width * h) / w) : canvas.height;
   if (Math.abs(canvas.height - height) > 2) canvas.height = height; // same shape as its box, so nothing is letterboxed
   const { bg, style } = look();
-  const size = w < 600 ? 112 : small ? 84 : 67; // text height in canvas pixels, independent of the box height
-  const roomy = $('ytHost').offsetTop > h * 0.75; // enough space above the small player
+  const top = Math.min(0.9, $('ytHost').offsetHeight / (h || 1));
+  const free = canvas.height * (1 - top);
+  const size = w < 600 ? 112 : 46 + Math.min(1000, free) * 0.058; // text height in canvas pixels
   return {
-    area: small ? $('ytHost').offsetTop / (h || 1) : 1, // filled text ends above the small player
+    top,
     bg: { ...bg, media: state.bgMedia },
-    style: { ...style, position: !small ? 'center' : !roomy ? 'upper' : style.position === 'lower' ? 'center' : style.position, scale: (style.scale * size) / (canvas.height * 0.078) },
+    style: { ...style, scale: (style.scale * size) / (free * 0.078) },
   };
 }
 
@@ -953,7 +1204,9 @@ function frame() {
     if (document.activeElement !== $('seek')) $('seek').value = time;
     $('clock').textContent = `${formatTime(time, 0)} / ${formatTime(media.duration || 0, 0)}`;
   }
-  highlight(activeIndex(state.cues, time));
+  const now = activeIndex(state.cues, time);
+  highlight(now);
+  markEditorRow(state.cues[now]);
   if (state.tap) {
     const cue = state.cues[state.tap.index];
     $('tapNext').hidden = false;
@@ -978,6 +1231,7 @@ function editorSong() {
     version: $('version').value.trim(),
     shareable: $('shareable').checked,
     timing: timedCount() ? toLrc(state.cues) : '',
+    youtube: state.videoId || '',
   };
 }
 const songTitle = (s) => s.title || parseLyrics(s.lyrics).cues.find((c) => c.text)?.text || 'Untitled song'; // else the first sung line
@@ -1010,6 +1264,7 @@ function saveEditor({ asNew = false, versionOf = null } = {}) {
   if (!data.title) $('title').value = library.songs[id].title;
   state.songId = id;
   saveLib();
+  navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the songs by itself
   renderSongSelect();
   return id;
 }
@@ -1026,7 +1281,7 @@ function autosave() {
   if (!state.songId || !library.songs[state.songId]) return;
   const data = editorSong();
   const old = library.songs[state.songId];
-  if (['title', 'subtitle', 'lyrics', 'translation', 'timing', 'version', 'shareable'].every((k) => (old[k] || '') === (data[k] || ''))) return;
+  if (['title', 'subtitle', 'lyrics', 'translation', 'timing', 'version', 'shareable', 'youtube'].every((k) => (old[k] || '') === (data[k] || ''))) return;
   library.songs[state.songId] = { ...old, ...data, title: data.title || old.title, updated: Date.now() };
   saveLib();
   if (displayName(old) !== displayName(library.songs[state.songId])) renderSongSelect();
@@ -1037,23 +1292,42 @@ function loadSong(id) {
   const song = library.songs[id];
   if (!song) return;
   stopTap();
+  // A video that was only just loaded may be meant for this song; the video of another song is not.
+  const keepVideo = !song.youtube && !state.songId && !$('lyricsText').value.trim();
+  const video = parseYouTubeId(song.youtube);
+  if ((state.videoId || video) && !keepVideo && state.videoId !== video) unloadMedia();
   state.songId = id;
+  showFixes([]);
   showSongFields(song);
   state.cues = parseLyrics(song.timing || song.lyrics || '').cues;
   state.sections = listSections(song.lyrics || '');
   applyTranslationText(false);
+  if (video) {
+    $('ytUrl').value = `https://youtu.be/${video}`;
+    state.videoId = video;
+    loadSavedVideo();
+  }
   renderCues();
   renderSongSelect();
   refresh();
 }
 
+/** Load the video of the open song; live slides do not need it, so there it waits. */
+function loadSavedVideo() {
+  if (state.videoId && !state.youtube && document.body.dataset.mode === 'video') loadYouTubeLink({ saved: true });
+}
+
+/** Never lose an unsaved song when switching to another one. */
+function keepUnsaved() {
+  if (state.songId || !$('lyricsText').value.trim()) return;
+  const kept = saveEditor({ asNew: true });
+  if (kept) setStatus(`“${library.songs[kept].title}” was saved to your songs.`);
+}
+
 function selectSong(id) {
   autosave();
   if (id && id === state.songId) { live.songChanged(); return; }
-  if (!state.songId && $('lyricsText').value.trim()) {
-    const kept = saveEditor({ asNew: true }); // never lose an unsaved song when switching
-    if (kept) setStatus(`“${library.songs[kept].title}” was saved to the library.`);
-  }
+  keepUnsaved();
   if (id) loadSong(id);
   live.songChanged();
 }
@@ -1076,12 +1350,17 @@ $('songVersion').addEventListener('click', () => {
 });
 $('songNew').addEventListener('click', () => {
   autosave();
-  stopTap();
+  setStatus('');
+  keepUnsaved();
+  unloadMedia();
+  openEditor(false);
   state.songId = null;
+  showFixes([]);
   showSongFields();
   state.cues = [];
   state.sections = [];
-  $('trInfo').textContent = '';
+  $('trInfo').textContent = $('lyricsQuery').value = $('lyricsResults').textContent = '';
+  openStep(document.body.dataset.mode === 'live' ? 'stepLyrics' : 'stepSong');
   renderCues();
   renderSongSelect();
   refresh();
@@ -1201,7 +1480,7 @@ function setMode(mode) {
     if (!media.paused) media.pause();
     stopTap();
     live.activate();
-  } else live.deactivate();
+  } else { live.deactivate(); loadSavedVideo(); }
 }
 for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setMode(b.dataset.mode));
 let savedMode = 'video';
