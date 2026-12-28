@@ -300,6 +300,10 @@ document.addEventListener('visibilitychange', () => {
 
 $('ytLoad').addEventListener('click', () => loadYouTubeLink());
 $('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadYouTubeLink(); });
+$('ytUrl').addEventListener('paste', () => setTimeout(() => { // a pasted link needs no click on Load
+  const id = parseYouTubeId($('ytUrl').value);
+  if (id && id !== state.youtube?.id && document.body.dataset.mode === 'video') loadYouTubeLink();
+}));
 
 /** Load the video in the link field. For a saved song (`saved`) only the video is loaded, its lyrics are there. */
 async function loadYouTubeLink({ saved = false } = {}) {
@@ -1276,7 +1280,7 @@ function editorSong() {
     version: $('version').value.trim(),
     shareable: $('shareable').checked,
     timing: timedCount() ? toLrc(state.cues) : '',
-    youtube: state.videoId || '',
+    youtube: parseYouTubeId($('ytUrl').value) || state.videoId || '', // also a link that was not loaded yet
     media: state.mediaName,
   };
 }
@@ -1344,12 +1348,12 @@ function loadSong(id) {
   const video = parseYouTubeId(song.youtube);
   const keep = !playable(song) && !state.songId && !$('lyricsText').value.trim();
   if (video) {
+    $('ytUrl').value = `https://youtu.be/${video}`;
     if (state.videoId !== video || state.youtube?.id !== video) {
       if (!media.paused) media.pause();
       state.file = null; // loadSavedMedia() puts the new video into the same player
       state.videoId = video;
       state.mediaName = '';
-      $('ytUrl').value = `https://youtu.be/${video}`;
     }
   } else if (!keep) {
     unloadMedia();
