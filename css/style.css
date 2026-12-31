@@ -263,6 +263,12 @@ body.editing { grid-template-columns: 380px minmax(400px, 1fr) 1.1fr; }
 #fixList b { color: var(--accent-text); }
 #fixList .check { display: block; margin: 0; color: var(--muted); font-size: 12px; }
 #fixList .check::before { content: '? '; color: var(--accent-text); }
+#ytResults:empty { display: none; }
+#ytResults { margin-top: 6px; margin-bottom: 6px; font-size: 13px; }
+#ytResults .result { display: flex; gap: 10px; align-items: center; text-align: left; padding: 6px; margin-bottom: 4px; border-radius: 0; font-size: 13px; }
+#ytResults img { width: 96px; aspect-ratio: 16 / 9; object-fit: cover; flex: none; background: var(--field); }
+#ytResults .text { min-width: 0; overflow-wrap: anywhere; }
+#ytResults .meta { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
 #lyricsResults { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; font-size: 13px; }
 #lyricsResults .result { text-align: left; padding: 6px 8px; border-radius: 0; font-weight: 400; }
 #lyricsResults .result .meta { display: block; font-size: 11.5px; color: var(--muted); }

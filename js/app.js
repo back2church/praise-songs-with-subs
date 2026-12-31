@@ -9,10 +9,12 @@ import { setupLink, readSetup, SETUP_FIELDS } from './setup.js';
 import { parseSongFile, toOpenLyrics, toChordPro } from './songs.js';
 import { initLive } from './live.js';
 import { parseYouTubeId, videoInfo, YouTubeMedia } from './youtube.js';
+import { searchVideos, searchPage, looksLikeLink } from './ytsearch.js';
+import { canChromeTranslate, chromeTranslate } from './chrometranslate.js';
 import { cleanVideoTitle, rankLyrics, clearMatch } from './slides.js';
 import { corrections, applyCorrections, textLines } from './correct.js';
 import { editLine, editTranslation } from './sheet.js';
-import { listModels, translateLines, proofreadLines, transcribe, wavBlob, DEFAULT_STYLE, blockedByBrowser } from './aiserver.js';
+import { listModels, translateLines, proofreadLines, transcribe, wavBlob, DEFAULT_STYLE, GEMINI_URL, GEMINI_MODEL, blockedByBrowser } from './aiserver.js';
 
 const $ = (id) => document.getElementById(id);
 const videoEl = $('media');
@@ -43,7 +45,7 @@ let setPlay = null; // { index, id, started } while a set is played
 // ---------- Settings (remembered between visits) ----------
 
 const LOOK = ['linesPerSlide', 'nextOnScreen', 'showTr', 'trColor', 'trScale', 'lead', 'theme', 'palette', 'position', 'font', 'scale', 'fill', 'backing', 'backSize', 'backStrength', 'backColor', 'dim', 'singCue', 'showNext', 'nextAlpha', 'nextScale', 'nextColor', 'caps', 'textColor', 'bgColor', 'customA', 'customB'];
-const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution', 'aiEngine', 'aiUrl', 'aiModel', 'aiKey', 'aiStyle', 'sttEngine', 'sttUrl', 'sttModel'];
+const SETTINGS = [...LOOK, 'ripple', 'language', 'model', 'resolution', 'aiEngine', 'aiUrl', 'aiModel', 'aiKey', 'aiStyle', 'geminiKey', 'geminiModel', 'ytKey', 'sttEngine', 'sttUrl', 'sttModel'];
 $('aiStyle').value = DEFAULT_STYLE;
 
 for (const [key, t] of Object.entries(THEMES)) $('theme').add(new Option(t.name, key));
@@ -279,6 +281,8 @@ function unloadMedia() {
   const opt = [...$('theme').options].find((o) => o.value === 'source');
   if (opt) { if ($('theme').value === 'source') $('theme').value = 'aurora'; opt.remove(); }
   $('mediaFile').value = $('ytUrl').value = '';
+  $('ytResults').textContent = '';
+  showLinkButton();
   $('mediaName').textContent = 'Choose audio or video file…';
   $('seek').value = 0;
   $('clock').textContent = '0:00 / 0:00';
@@ -298,17 +302,24 @@ document.addEventListener('visibilitychange', () => {
   yt.ready.then(() => { if (at > 0 && state.youtube === yt) yt.currentTime = at; }, () => {});
 });
 
-$('ytLoad').addEventListener('click', () => loadYouTubeLink());
-$('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadYouTubeLink(); });
+/** The video id of the link in the field; the field can also hold words to search for. */
+const linkedVideo = () => (looksLikeLink($('ytUrl').value) ? parseYouTubeId($('ytUrl').value) : null);
+function showLinkButton() { $('ytLoad').textContent = looksLikeLink($('ytUrl').value) ? 'Load' : 'Search'; }
+const searchOrLoad = () => (looksLikeLink($('ytUrl').value) ? loadYouTubeLink() : searchYouTube());
+$('ytLoad').addEventListener('click', searchOrLoad);
+$('ytUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchOrLoad(); });
+$('ytUrl').addEventListener('input', showLinkButton);
 $('ytUrl').addEventListener('paste', () => setTimeout(() => { // a pasted link needs no click on Load
-  const id = parseYouTubeId($('ytUrl').value);
+  const id = linkedVideo();
   if (id && id !== state.youtube?.id && document.body.dataset.mode === 'video') loadYouTubeLink();
 }));
 
 /** Load the video in the link field. For a saved song (`saved`) only the video is loaded, its lyrics are there. */
 async function loadYouTubeLink({ saved = false } = {}) {
-  const id = parseYouTubeId($('ytUrl').value);
+  const id = linkedVideo();
+  showLinkButton();
   if (!id) return setStatus('That is not a YouTube link. Copy the address of the video, e.g. https://www.youtube.com/watch?v=…', true);
+  $('ytResults').textContent = '';
   stopTap();
   if (!saved) stopSet();
   const yt = useYouTube(id, { reuse: saved });
@@ -331,6 +342,50 @@ async function loadYouTubeLink({ saved = false } = {}) {
   setStatus(`“${state.file.name}” loaded. Lyrics are shown below the video; time them with Tap along. Saving a video file is not possible with YouTube.`);
   refresh();
   findLyrics({ auto: true });
+}
+
+/** 245 -> "4:05" */
+const minutes = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/** Words in the link field: search YouTube, here with an own key, otherwise in another tab. */
+let ytSearch = 0;
+async function searchYouTube() {
+  const query = $('ytUrl').value.trim() || [$('title').value, $('subtitle').value].map((s) => s.trim()).filter(Boolean).join(' ');
+  if (!query) return setStatus('Type a song title (and artist) to search on YouTube.', true);
+  const key = $('ytKey').value.trim();
+  if (!key) {
+    window.open(searchPage(query), '_blank', 'noopener');
+    return setStatus('The search is open on YouTube. Copy the link of the right video there and paste it here.');
+  }
+  $('ytUrl').value = query;
+  const box = $('ytResults');
+  const search = ++ytSearch;
+  setStatus('');
+  box.textContent = 'Searching…';
+  let videos;
+  try {
+    videos = await searchVideos(query, key);
+  } catch (err) {
+    if (search !== ytSearch) return;
+    box.textContent = `${err.message} `;
+    box.append(Object.assign(document.createElement('a'), { href: searchPage(query), target: '_blank', rel: 'noopener', textContent: 'Search on YouTube' }));
+    return;
+  }
+  if (search !== ytSearch || $('ytUrl').value !== query) return;
+  box.textContent = videos.length ? '' : 'Nothing found. Try other words.';
+  for (const v of videos) {
+    const b = Object.assign(document.createElement('button'), { className: 'result', type: 'button' });
+    const text = Object.assign(document.createElement('span'), { className: 'text', textContent: v.title });
+    text.append(Object.assign(document.createElement('span'), { className: 'meta', textContent: [v.author, v.seconds ? minutes(v.seconds) : ''].filter(Boolean).join(' · ') }));
+    if (v.thumb) b.append(Object.assign(document.createElement('img'), { src: v.thumb, alt: '', loading: 'lazy' }));
+    b.append(text);
+    b.addEventListener('click', () => { $('ytUrl').value = `https://youtu.be/${v.id}`; loadYouTubeLink(); });
+    box.append(b);
+  }
+  const terms = Object.assign(document.createElement('p'), { className: 'muted' });
+  const link = (href, textContent) => Object.assign(document.createElement('a'), { href, textContent, target: '_blank', rel: 'noopener' });
+  terms.append('Results from YouTube. ', link('https://www.youtube.com/t/terms', 'YouTube terms'), ' · ', link('https://policies.google.com/privacy', 'Google privacy policy'));
+  if (videos.length) box.append(terms);
 }
 
 // ---------- Lyrics from LRCLIB (free lyrics database) ----------
@@ -463,6 +518,12 @@ $('trDetails').addEventListener('toggle', () => {
   if ($('trDetails').open && $('lyricsText').value.trim()) $('trDirection').value = guessLanguage($('lyricsText').value) === 'de' ? 'de-en' : 'en-de';
 });
 
+$('trSettings').addEventListener('click', () => {
+  $('aiDetails').open = true;
+  $('aiDetails').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  $('aiEngine').focus({ preventScroll: true });
+});
+
 let trWorker = null;
 $('trAuto').addEventListener('click', async () => {
   const job = translationJob($('lyricsText').value);
@@ -471,17 +532,20 @@ $('trAuto').addEventListener('click', async () => {
   $('trAuto').disabled = true;
   try {
     const [from, to] = $('trDirection').value.split('-');
-    const lines = $('aiEngine').value === 'server'
+    const chromeCan = !usesAi() && await canChromeTranslate(from, to);
+    const lines = usesAi()
       ? await translateLines(aiConfig(), job.lines, {
-        from, to, style: $('aiStyle').value.trim() || DEFAULT_STYLE,
-        onProgress: (i, n) => setStatus(`Your AI server is translating… ${i} of ${n} lines`),
+        from, to, style: $('aiStyle').value.trim() || DEFAULT_STYLE, song: $('lyricsText').value,
+        onProgress: (i, n) => setStatus(`${aiName()} is translating… ${i} of ${n} lines`),
       })
-      : await browserTranslate(job.lines);
+      : chromeCan
+        ? await chromeTranslate(job.lines, { from, to, onStatus: setStatus })
+        : await browserTranslate(job.lines);
     $('trText').value = job.build(lines);
     const fixes = corrections(textLines($('trText').value));
     $('trText').value = applyCorrections($('trText').value, new Map(fixes.map((f) => [f.from, f.to])));
     applyTranslationText();
-    setStatus(`Draft translation of ${job.lines.length} lines ready. Please check it in the translation box${$('aiEngine').value === 'server' ? '.' : ' – machine translation is often too literal for songs.'}`);
+    setStatus(`Draft translation of ${job.lines.length} lines ready. Please check it in the translation box${usesAi() ? '.' : ' – machine translation is often too literal for songs. Google Gemini or your own AI server translates better (see “Change”).'}`);
   } catch (err) {
     setStatus(`Translation failed: ${err.message}`, true);
   } finally {
@@ -550,9 +614,9 @@ $('fixText').addEventListener('click', async () => {
     const found = new Map();
     for (const lines of groups) {
       let suggested = null;
-      if (lines.length && $('aiEngine').value === 'server' && !note) {
+      if (lines.length && usesAi() && !note) {
         try {
-          suggested = await proofreadLines(aiConfig(), lines, { onProgress: (i, n) => setStatus(`Your AI server is reading the text… ${i} of ${n} lines`) });
+          suggested = await proofreadLines(aiConfig(), lines, { onProgress: (i, n) => setStatus(`${aiName()} is reading the text… ${i} of ${n} lines`) });
         } catch (err) { note = ` Your AI server did not help: ${err.message}`; }
       }
       for (const f of corrections(lines, lines.join('\n'), suggested)) if (!found.has(f.from)) found.set(f.from, f);
@@ -583,13 +647,26 @@ $('fixApply').addEventListener('click', () => {
 
 // ---------- Own AI server ----------
 
-const aiConfig = () => ({ url: $('aiUrl').value.trim(), key: $('aiKey').value.trim(), model: $('aiModel').value.trim() });
+const usesAi = () => $('aiEngine').value !== 'browser';
+const aiName = () => ($('aiEngine').value === 'gemini' ? 'Google Gemini' : 'Your AI server');
+const aiConfig = () => ($('aiEngine').value === 'gemini'
+  ? { url: GEMINI_URL, key: $('geminiKey').value.trim(), model: $('geminiModel').value.trim() || GEMINI_MODEL }
+  : serverConfig());
+const serverConfig = () => ({ url: $('aiUrl').value.trim(), key: $('aiKey').value.trim(), model: $('aiModel').value.trim() });
 const sttConfig = () => ({ url: $('sttUrl').value.trim() || $('aiUrl').value.trim(), key: $('aiKey').value.trim(), model: $('sttModel').value.trim() || 'whisper-1' });
 
 function refreshAi() {
   $('aiServerFields').hidden = $('aiEngine').value !== 'server';
+  $('geminiFields').hidden = $('geminiInfo').hidden = $('aiEngine').value !== 'gemini';
+  $('aiStyleField').hidden = !usesAi();
+  $('trEngine').textContent = {
+    browser: 'Translated in this browser: free, but basic and often too literal.',
+    gemini: 'Translated by Google Gemini.',
+    server: 'Translated by your AI server.',
+  }[$('aiEngine').value];
+  $('aiInfo').hidden = $('aiLink').hidden = $('aiEngine').value !== 'server' && $('sttEngine').value !== 'server';
   $('sttServerFields').hidden = $('sttEngine').value !== 'server';
-  $('aiTest').hidden = $('aiEngine').value !== 'server' && $('sttEngine').value !== 'server';
+  $('aiTest').hidden = !usesAi() && $('sttEngine').value !== 'server';
   const warn = [$('aiUrl').value, $('sttUrl').value].some((u) => u && blockedByBrowser(u));
   $('aiInfo').classList.toggle('warn', warn);
   if (warn) $('aiInfo').textContent = 'This page is https, so the browser will block an http:// server address (except localhost). Use an https:// address, e.g. with Tailscale – see the setup guide in the README.';
@@ -601,6 +678,12 @@ $('aiTest').addEventListener('click', async () => {
   $('aiTest').disabled = true;
   try {
     const msgs = [];
+    if ($('aiEngine').value === 'gemini') {
+      if (!$('geminiKey').value.trim()) throw new Error('Paste your Gemini key first.');
+      const models = (await listModels(aiConfig())).filter((m) => m.startsWith('gemini-'));
+      $('geminiModels').replaceChildren(...models.map((m) => new Option(m, m)));
+      msgs.push(models.includes(aiConfig().model) ? 'Google Gemini works.' : `The key works, but the model “${aiConfig().model}” is not offered. Pick another one from the list.`);
+    }
     if ($('aiEngine').value === 'server') {
       const models = await listModels(aiConfig());
       $('aiModels').textContent = '';
@@ -1280,7 +1363,7 @@ function editorSong() {
     version: $('version').value.trim(),
     shareable: $('shareable').checked,
     timing: timedCount() ? toLrc(state.cues) : '',
-    youtube: parseYouTubeId($('ytUrl').value) || state.videoId || '', // also a link that was not loaded yet
+    youtube: linkedVideo() || state.videoId || '', // also a link that was not loaded yet
     media: state.mediaName,
   };
 }
@@ -1349,6 +1432,7 @@ function loadSong(id) {
   const keep = !playable(song) && !state.songId && !$('lyricsText').value.trim();
   if (video) {
     $('ytUrl').value = `https://youtu.be/${video}`;
+    showLinkButton();
     if (state.videoId !== video || state.youtube?.id !== video) {
       if (!media.paused) media.pause();
       state.file = null; // loadSavedMedia() puts the new video into the same player

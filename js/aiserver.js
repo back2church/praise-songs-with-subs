@@ -1,6 +1,10 @@
 // Own AI server (e.g. Ollama or LM Studio on a Mac mini), reached through the OpenAI-compatible
 // API both offer: /v1/models, /v1/chat/completions and – for speech servers – /v1/audio/transcriptions.
 
+/** Google's Gemini offers the same API. It needs a key of one's own. */
+export const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
+export const GEMINI_MODEL = 'gemini-3.8-flash';
+
 export const LANG = { de: 'German', en: 'English' };
 
 /** "https://host:11434" or ".../v1/" -> "https://host:11434/v1" */
@@ -8,7 +12,7 @@ export function apiBase(url) {
   let u = String(url || '').trim().replace(/\/+$/, '');
   if (!u) return '';
   if (!/^https?:\/\//i.test(u)) u = `http://${u}`;
-  return /\/v1$/i.test(u) ? u : `${u}/v1`;
+  return /\/(v1|openai)$/i.test(u) ? u : `${u}/v1`;
 }
 
 /** Browsers block plain-http addresses from an https page, except this computer itself. */
@@ -30,13 +34,14 @@ async function call(cfg, path, init = {}, timeoutMs = 300000) {
   try {
     res = await fetch(apiBase(cfg.url) + path, { ...init, headers, signal: ctl.signal });
   } catch (err) {
-    throw new Error(err.name === 'AbortError' ? 'The AI server took too long to answer.'
+    throw new Error(err.name === 'AbortError' ? 'The AI took too long to answer.'
+      : cfg.url === GEMINI_URL ? 'Google Gemini is not reachable. Is this computer online?'
       : 'The AI server is not reachable. Is it running, is the address right, and does it allow this website (OLLAMA_ORIGINS / “Enable CORS”)?');
   } finally { clearTimeout(timer); }
   if (!res.ok) {
     let detail = '';
-    try { detail = (await res.json())?.error?.message || ''; } catch { /* no JSON */ }
-    const err = new Error(`The AI server answered with error ${res.status}${detail ? `: ${detail}` : ''}.`);
+    try { const j = await res.json(); detail = (Array.isArray(j) ? j[0] : j)?.error?.message || ''; } catch { /* no JSON */ }
+    const err = new Error(`${cfg.url === GEMINI_URL ? 'Google Gemini' : 'The AI server'} answered with error ${res.status}${detail ? `: ${detail}` : ''}.`);
     err.status = res.status;
     throw err;
   }
@@ -45,13 +50,14 @@ async function call(cfg, path, init = {}, timeoutMs = 300000) {
 
 export async function listModels(cfg) {
   const j = await call(cfg, '/models', {}, 15000);
-  return (j.data || []).map((m) => m.id).filter(Boolean).sort();
+  return (j.data || []).map((m) => String(m.id || '').replace(/^models\//, '')).filter(Boolean).sort();
 }
 
 const stripThinking = (s) => String(s || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 
 export async function chat(cfg, messages, { schema = null } = {}) {
-  const body = { model: cfg.model, messages, temperature: 0.3, stream: false };
+  const body = { model: cfg.model, messages, stream: false };
+  if (cfg.url !== GEMINI_URL) body.temperature = 0.3; // Gemini works best with its own setting
   if (schema) body.response_format = { type: 'json_schema', json_schema: { name: 'result', strict: true, schema } };
   let j;
   try {
@@ -83,15 +89,20 @@ export function parseLines(text, n) {
 export const HOUSE_RULES = 'Write all names of GOD in capitals (GOD, LORD, JESUS, CHRIST – in German GOTT, HERR, JESUS, CHRISTUS). Capitalise titles of GOD (King, Father, Saviour, Holy Spirit – in German also Heiliger Geist) and pronouns that refer to GOD (He, Him, His, You, Your – in German Er, Ihn, Ihm, Sein, Du, Dich, Dir, Dein), but not pronouns that refer to people. Write German in Swiss spelling: ss instead of ß, quotation marks « ».';
 export const DEFAULT_STYLE = `Natural, reverent and singable where possible. ${HOUSE_RULES}`;
 
-export function translationMessages(lines, from, to, style = DEFAULT_STYLE) {
+/** `song` is the whole song: a line on its own often has no clear meaning. */
+export function translationMessages(lines, from, to, style = DEFAULT_STYLE, song = '') {
   return [
     {
       role: 'system',
       content: `You translate Christian worship song lyrics from ${LANG[from]} to ${LANG[to]} for projection under the original lines during a church service. `
-        + `Translate every line separately and keep the order. Answer only with JSON of the form {"lines": ["…", …]} containing exactly ${lines.length} strings – one per input line, never merged or split, no notes. `
+        + 'First understand the whole song: who is speaking to whom, which sentences run over several lines, and which Bible passages it quotes. '
+        + `Then translate the meaning in natural ${LANG[to]}, as a native speaker would say it in church, not word by word. Replace idioms and unusual word order. `
+        + `Where a line quotes the Bible, use the wording familiar from ${LANG[to]} Bibles. Keep the same word for the same idea in the whole song. Add nothing that the song does not say. `
+        + 'Each translation is shown under its own line, so it must fit that line, also when the sentence goes on in the next one. '
+        + `Keep the order of the lines. Answer only with JSON of the form {"lines": ["…", …]} containing exactly ${lines.length} strings – one per input line, never merged or split, no notes. `
         + `Style: ${style}`,
     },
-    { role: 'user', content: JSON.stringify({ lines }) },
+    { role: 'user', content: JSON.stringify(song ? { song, lines } : { lines }) },
   ];
 }
 
@@ -108,7 +119,7 @@ export function correctionMessages(lines) {
 }
 
 /** Translate lyric lines with the server. */
-export const translateLines = (cfg, lines, { from, to, style, onProgress } = {}) => askLines(cfg, lines, (batch) => translationMessages(batch, from, to, style), onProgress);
+export const translateLines = (cfg, lines, { from, to, style, song, onProgress } = {}) => askLines(cfg, lines, (batch) => translationMessages(batch, from, to, style, song), onProgress);
 
 /** Proofread lyric lines with the server. */
 export const proofreadLines = (cfg, lines, { onProgress } = {}) => askLines(cfg, lines, correctionMessages, onProgress);
