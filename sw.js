@@ -34,6 +34,7 @@ const APP_FILES = [
   "js/aiserver.js",
   "js/app.js",
   "js/backgrounds.js",
+  "js/chrometranslate.js",
   "js/correct.js",
   "js/library.js",
   "js/files.js",
@@ -52,6 +53,7 @@ const APP_FILES = [
   "js/translate-worker.js",
   "js/wrap.js",
   "js/youtube.js",
+  "js/ytsearch.js",
   "manifest.webmanifest",
   "output.html",
 ];

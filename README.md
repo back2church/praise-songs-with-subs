@@ -101,10 +101,11 @@ English or the other way round):
 - Open **Translation** under the lyrics and paste the translation with the same
   structure (one line per line, same section labels). It is matched line by line,
   shown at once and the timing is kept.
-- Or click **Translate (AI draft)** (German → English or English → German): an
-  Opus-MT model (Apache-2.0) translates in the browser, the lyrics are not uploaded.
-  The model (~106 MB per direction) is downloaded once and cached. The result is a
-  literal draft – correct it in the box.
+- Or click **Translate (AI draft)** (German → English or English → German). Without any
+  setup, [Chrome's built-in translator](https://developer.chrome.com/docs/ai/translator-api) is used, or in other
+  browsers an Opus-MT model (Apache-2.0, ~106 MB per direction, downloaded once). The lyrics
+  are not uploaded. The result is a literal draft – correct it in the box, or use
+  Google Gemini or your own AI server, see below.
 - Or write it on the same line: `Öffne die Himmel // Open the heavens`.
 - Or type it into a line's translation field in the list.
 
@@ -195,7 +196,8 @@ cannot connect to it directly: download the song in SongSelect and import the fi
 
 ## YouTube
 
-Paste a YouTube link under **Song** → *Load*. The video plays with the lyrics below
+Under **Song**, type a title to search on YouTube, or paste a link. The search opens on YouTube in
+another tab: copy the link of the right video there and paste it. The video plays with the lyrics below
 it and the app searches the lyrics automatically (see below). Time or fix lines with *Tap
 along*, ⏱ or *Shift all*; present with *Full screen*.
 
@@ -220,10 +222,29 @@ is applied automatically when the editor is empty. If the video has a longer int
 than the recording, use *Shift all*. Check the text, and your church licence (e.g.
 CCLI) still applies.
 
+### YouTube search in the app
+
+With a free key of your own, the results are listed in the app and one click loads the video.
+YouTube allows [100 searches a day](https://developers.google.com/youtube/data/determine_quota_cost) per project.
+
+1. Open the [Google Cloud Console](https://console.cloud.google.com/), create a project and switch on
+   *YouTube Data API v3* under *APIs & Services → Library*.
+2. Under *Credentials* choose *Create credentials → API key*.
+3. Restrict the key: *Websites* → `https://back2church.github.io/*`, and *API restrictions* → *YouTube Data API v3*.
+4. Paste it in the app under *Song → YouTube account and search*. It stays in that browser.
+
+## Better translations with Google Gemini
+
+The models that run in the browser are small and translate line by line, so they are often too literal.
+A large language model reads the whole song first. Choose *Settings: translation and AI* →
+*Google Gemini*, paste a key from [Google AI Studio](https://aistudio.google.com/apikey) and press
+*Test connection*. The lyrics are sent to Google. For apps offered to people in Switzerland, the EU and
+the UK, Google [requires a key with billing](https://ai.google.dev/gemini-api/terms). The key stays in that browser.
+
 ## Use your own AI server
 
 Translation and auto-sync work in the browser without any setup. For better
-translations you can use your own AI, for example [Ollama](https://ollama.com) or
+translations without sending lyrics to Google you can use your own AI, for example [Ollama](https://ollama.com) or
 [LM Studio](https://lmstudio.ai) on a Mac mini at home – also from church.
 
 **1. On the Mac mini (Ollama)**
@@ -321,6 +342,8 @@ GitHub Pages (`https://<owner>.github.io/praise-songs-with-subs/`). If the first
 | `js/songs.js` | Import and export of SongSelect, ChordPro and OpenLyrics files |
 | `js/sheet.js` | Editing a lyric sheet line by line |
 | `js/correct.js` | Rules for spelling and capitals |
+| `js/ytsearch.js` | YouTube search with an own key |
+| `js/chrometranslate.js` | Translator built into Chrome |
 | `js/youtube.js` | YouTube player wrapped like a media element |
 | `js/aiserver.js` | Own AI server (OpenAI-compatible API) |
 | `sw.js`, `manifest.webmanifest` | Offline cache and app install |

@@ -87,13 +87,18 @@
         <span id="mediaName">Choose audio or video file…</span>
       </label>
       <div class="row video-only">
-        <input type="url" id="ytUrl" placeholder="…or paste a YouTube link" aria-label="YouTube link">
-        <button id="ytLoad" class="narrow">Load</button>
+        <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" id="ytUrl" placeholder="Search YouTube or paste a link" aria-label="Search YouTube or paste a link">
+        <button id="ytLoad" class="narrow">Search</button>
       </div>
+      <div id="ytResults" class="video-only"></div>
       <p class="muted video-only">Video distracting? Scroll down on the lyrics to make it smaller.</p>
       <details class="video-only">
-        <summary>YouTube account</summary>
+        <summary>YouTube account and search</summary>
         <p class="muted">Videos play without signing in. YouTube’s sign-in always opens in its own tab: <a id="ytSignIn" href="https://www.youtube.com/signin" target="_blank" rel="noopener">sign in there</a>, then come back here and the video loads again. Whether Premium (no ads) also works here depends on your browser: many block it.</p>
+        <label class="field">YouTube key: shows the search results here in the app
+          <input type="password" id="ytKey" autocomplete="off" placeholder="optional, free">
+        </label>
+        <p class="muted">Without a key, the search opens on YouTube in another tab. <a href="https://github.com/back2church/praise-songs-with-subs#youtube-search-in-the-app" target="_blank" rel="noopener">How to get a key</a> (about 100 searches a day). It stays in this browser.</p>
       </details>
       <div class="row">
         <input type="text" id="title" placeholder="Song title (optional)">
@@ -141,7 +146,7 @@
           </select>
           <button id="trAuto">Translate (AI draft)</button>
         </div>
-        <p class="muted">Runs in this browser; the first time it downloads a model of about 106 MB per direction. A draft only – please read it through.</p>
+        <p class="muted"><span id="trEngine"></span> <button class="link" id="trSettings" type="button">Change</button></p>
         <textarea id="trText" rows="7" placeholder="Paste the translation with the same structure as the lyrics: one line per line, the same section labels (Chorus, Verse 2 …).&#10;&#10;It is matched line by line and shown below each line. Timing is kept.&#10;&#10;Or write it on the same line in the lyrics: Öffne die Himmel // Open the heavens"></textarea>
         <p id="trInfo" class="muted"></p>
       </details>
@@ -361,13 +366,24 @@
       </div>
     </details>
       <details id="aiDetails" class="extra">
-        <summary>Settings: use my own AI server</summary>
+        <summary>Settings: translation and AI</summary>
         <label class="field">Translation
           <select id="aiEngine">
             <option value="browser">In this browser (free, basic)</option>
-            <option value="server">Own AI server (better)</option>
+            <option value="gemini">Google Gemini (much better, needs a key)</option>
+            <option value="server">Own AI server (better, private)</option>
           </select>
         </label>
+        <div id="geminiFields" class="grid">
+          <label>Gemini key
+            <input type="password" id="geminiKey" autocomplete="off" placeholder="from Google AI Studio">
+          </label>
+          <label>Model
+            <input type="text" id="geminiModel" list="geminiModels" value="gemini-3.8-flash">
+            <datalist id="geminiModels"></datalist>
+          </label>
+        </div>
+        <p id="geminiInfo" class="muted">The lyrics are sent to Google. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a key</a>. In Switzerland and the EU, Google requires a key with billing for apps like this one.</p>
         <div id="aiServerFields">
           <label class="field">Server address
             <input type="url" id="aiUrl" value="http://localhost:11434" placeholder="https://mac-mini.your-tailnet.ts.net">
@@ -381,10 +397,10 @@
               <input type="password" id="aiKey" autocomplete="off" placeholder="optional">
             </label>
           </div>
-          <label class="field">Translation style
-            <textarea id="aiStyle" rows="3"></textarea>
-          </label>
         </div>
+        <label class="field" id="aiStyleField">Translation style
+          <textarea id="aiStyle" rows="3"></textarea>
+        </label>
         <label class="field">Speech recognition (auto-sync)
           <select id="sttEngine">
             <option value="browser">In this browser (Whisper)</option>
@@ -457,7 +473,7 @@
         <h2>Which song would you like to sing?</h2>
         <div class="row">
           <label class="btn primary" for="mediaFile">Choose a file</label>
-          <button id="startYt">Use a YouTube link</button>
+          <button id="startYt">Search YouTube</button>
         </div>
       </div>
       <div id="stageTools"><span class="set-only set-bar"><button data-set-step="-1" title="Previous song (P)">◀</button> <span data-set-now></span> <button data-set-step="1" title="Next song (N)">▶</button></span><label class="yt-size yt-only">Video size <input type="range" data-video-size min="0" max="1" step="0.01"></label></div>
