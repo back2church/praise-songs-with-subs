@@ -10,21 +10,52 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-title" content="Praise Songs">
   <script>try { if (localStorage.getItem('psws-theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch { /* storage unavailable */ }</script>
+  <script>try { const s = localStorage.getItem('psws-size'); if (s) document.documentElement.dataset.size = s; } catch { /* storage unavailable */ }</script>
   <link rel="stylesheet" href="css/fonts.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <aside id="panel">
-    <header>
-      <div class="brand"><img src="icons/logo.png" alt="" width="36" height="36"><h1>Praise Songs with Subs</h1></div>
-      <button id="themeToggle" type="button" title="Light or dark mode">Light</button>
-      <button id="installApp" class="install" hidden>Install as app</button>
-      <div class="tabs" role="tablist">
-        <button role="tab" data-mode="video" id="tabVideo">Lyric video</button>
-        <button role="tab" data-mode="live" id="tabLive">Live slides</button>
+  <header id="appbar">
+    <div class="brand"><img src="icons/logo.png" alt="" width="40" height="40"><h1>Praise Songs with Subs</h1></div>
+    <nav class="views" aria-label="Views">
+      <button type="button" data-mode="video" id="tabVideo">Lyric video</button>
+      <button type="button" data-mode="live" id="tabLive">Live slides</button>
+    </nav>
+    <button type="button" class="pill-btn menu-pill" data-drop="menuDrop" aria-expanded="false" aria-controls="menuDrop">Menu ▾</button>
+    <button type="button" class="pill-btn apps-pill" data-drop="menuDrop" aria-expanded="false" aria-controls="menuDrop">Apps ▾</button>
+    <button type="button" class="pill-btn" data-drop="settingsDrop" aria-expanded="false" aria-controls="settingsDrop" aria-label="Settings" title="Settings">Aa</button>
+    <div id="menuDrop" class="drop" hidden>
+      <div class="phone-only">
+        <h2>On this app</h2>
+        <button type="button" class="drop-row" data-mode="video">Lyric video</button>
+        <button type="button" class="drop-row" data-mode="live">Live slides</button>
       </div>
-    </header>
+      <h2>Our apps</h2>
+      <a class="drop-row" href="https://back2church.org/">back2church</a>
+      <a class="drop-row" href="./" aria-current="page">Worship lyrics player</a>
+      <a class="drop-row" href="https://gospel.back2church.org/">Gospel app</a>
+      <a class="drop-row" href="https://back2church.org/bibel/">Bible</a>
+      <a class="drop-row" href="https://back2church.org/wiki/">Wiki</a>
+      <button type="button" id="installApp" class="drop-row" hidden>Install this app</button>
+      <p id="iosHint" class="muted" hidden>To install: tap the Share button, then “Add to Home Screen”.</p>
+    </div>
+    <div id="settingsDrop" class="drop" hidden>
+      <h2>Appearance</h2>
+      <div class="seg" role="group" aria-label="Appearance">
+        <button type="button" data-theme-choice="dark">Dark</button>
+        <button type="button" data-theme-choice="light">Light</button>
+      </div>
+      <h2>Letter size</h2>
+      <div class="seg" role="group" aria-label="Letter size">
+        <button type="button" data-size-choice="s">A−</button>
+        <button type="button" data-size-choice="m">A</button>
+        <button type="button" data-size-choice="l">A+</button>
+        <button type="button" data-size-choice="xl">A++</button>
+      </div>
+    </div>
+  </header>
 
+  <aside id="panel">
     <section class="songs">
       <h2>My songs</h2>
       <input type="search" id="songSearch" placeholder="Search title, author or words" aria-label="Search your songs" hidden>
@@ -490,6 +521,7 @@
   </main>
 
   <video id="media" playsinline preload="auto" hidden></video>
+  <script type="module" src="js/header.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

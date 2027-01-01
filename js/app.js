@@ -1712,7 +1712,7 @@ const live = initLive({
 
 function setMode(mode) {
   document.body.dataset.mode = mode;
-  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.mode === mode));
+  for (const b of document.querySelectorAll('#appbar [data-mode]')) b.setAttribute('aria-current', String(b.dataset.mode === mode));
   try { localStorage.setItem('psws-mode', mode); } catch { /* storage unavailable */ }
   if (mode === 'live') {
     setPresenting(false);
@@ -1723,7 +1723,7 @@ function setMode(mode) {
     live.activate();
   } else { live.deactivate(); loadSavedMedia(); }
 }
-for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setMode(b.dataset.mode));
+for (const b of document.querySelectorAll('#appbar [data-mode]')) b.addEventListener('click', () => setMode(b.dataset.mode));
 let savedMode = 'video';
 try { savedMode = localStorage.getItem('psws-mode') || 'video'; } catch { /* storage unavailable */ }
 renderSongSelect();
@@ -1735,15 +1735,17 @@ for (const id of ['linesPerSlide', 'nextOnScreen']) $(id).addEventListener('inpu
 function setTheme(light) {
   if (light) document.documentElement.dataset.theme = 'light';
   else delete document.documentElement.dataset.theme;
-  $('themeToggle').textContent = light ? 'Dark' : 'Light';
+  for (const b of document.querySelectorAll('[data-theme-choice]')) b.setAttribute('aria-pressed', String((b.dataset.themeChoice === 'light') === light));
   document.querySelector('meta[name=theme-color]').content = light ? '#ffffff' : '#000000';
 }
 setTheme(document.documentElement.dataset.theme === 'light');
-$('themeToggle').addEventListener('click', () => {
-  const light = document.documentElement.dataset.theme !== 'light';
-  setTheme(light);
-  try { localStorage.setItem('psws-theme', light ? 'light' : 'dark'); } catch { /* storage unavailable */ }
-});
+for (const button of document.querySelectorAll('[data-theme-choice]')) {
+  button.addEventListener('click', () => {
+    const light = button.dataset.themeChoice === 'light';
+    setTheme(light);
+    try { localStorage.setItem('psws-theme', light ? 'light' : 'dark'); } catch { /* storage unavailable */ }
+  });
+}
 
 // ---------- Song folder on the computer ----------
 

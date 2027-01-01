@@ -1,7 +1,7 @@
 // Offline support: the app works without internet once it has been opened.
 // Own files: network first (updates arrive at once when online), cache as fallback.
 // Versioned libraries from cdn.jsdelivr.net: cache first. AI models are cached by the library itself.
-const CACHE = 'psws-app-v1';
+const CACHE = 'psws-app-v2';
 const LIB_CACHE = 'psws-libs-v1';
 const APP_FILES = [
   './',
@@ -39,6 +39,7 @@ const APP_FILES = [
   "js/library.js",
   "js/files.js",
   "js/folder.js",
+  "js/header.js",
   "js/live.js",
   "js/lyrics.js",
   "js/output.js",
