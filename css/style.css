@@ -46,15 +46,46 @@ html, body { height: 100%; margin: 0; }
 body {
   display: grid;
   grid-template-columns: 380px 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   background: var(--bg);
   color: var(--text);
   font: 15px/1.5 Inter, system-ui, 'Segoe UI', Roboto, sans-serif;
 }
 
 #panel { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 20px 20px 0; }
-.brand { display: flex; align-items: center; gap: 10px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; min-width: 0; }
+.brand img { border-radius: 50%; flex: none; }
+
+/* Phones with rounded corners, notches or a side status column: keep everything clear of them.
+   The two sides can differ. */
+:root { --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); }
+body { padding: env(safe-area-inset-top) var(--safe-r) env(safe-area-inset-bottom) var(--safe-l); }
+
+/* ----- The header shared by all back2church apps ----- */
+#appbar { grid-column: 1 / -1; position: relative; z-index: 30; display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
+#appbar h1 { font-size: 16px; font-weight: 800; line-height: 1.2; margin: 0; }
+.views { display: flex; gap: 20px; margin-right: 12px; }
+.views button { width: auto; padding: 10px 0 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-size: 15px; font-weight: 500; }
+.views button[aria-current="true"] { border-bottom-color: var(--accent); }
+.pill-btn { width: auto; flex: none; min-height: 44px; padding: 0 16px; border-color: var(--line); font-weight: 700; }
+.pill-btn[aria-expanded="true"] { border-color: var(--accent); }
+.menu-pill, .phone-only { display: none; }
+.drop { position: absolute; top: 100%; right: 16px; width: min(320px, calc(100vw - 16px - var(--safe-l) - var(--safe-r))); max-height: calc(100vh - 80px); overflow-y: auto; padding: 4px 16px 12px; background: var(--card); border: 1px solid var(--line); }
+.drop h2 { font: 700 11px/1.4 Inter, sans-serif; text-transform: uppercase; letter-spacing: .16em; color: var(--accent-text); margin: 14px 0 4px; }
+.drop .drop-row { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 52px; padding: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--text); text-align: left; text-decoration: none; font-size: 15px; font-weight: 500; }
+.drop .drop-row:last-of-type { border-bottom: 0; }
+.drop-row[aria-current="page"]::after, .drop-row[aria-current="true"]::after { content: '●'; color: var(--accent); }
+.seg { display: flex; gap: 6px; margin-bottom: 8px; }
+.seg button { flex: 1; min-height: 44px; padding: 0; }
+.seg button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--inverse); }
+.views button:hover:not(:disabled) { border-color: transparent; }
+.views button[aria-current="true"]:hover:not(:disabled) { border-bottom-color: var(--accent); }
+.drop .drop-row:hover:not(:disabled) { border-color: var(--line); color: var(--accent-text); }
+/* Letter size: the app's text and controls, not the lyrics picture (that has its own slider). */
+html[data-size="s"] :is(#panel, #editor, .drop, .live-controls, .live-body) { zoom: .9375; }
+html[data-size="l"] :is(#panel, #editor, .drop, .live-controls, .live-body) { zoom: 1.125; }
+html[data-size="xl"] :is(#panel, #editor, .drop, .live-controls, .live-body) { zoom: 1.25; }
 h1, h2, h3 { font-family: var(--display); }
-#panel header h1 { font-size: 17px; font-weight: 700; margin: 0; }
 section { margin: 20px 0; }
 section.songs h2, .live-body h3, .live-top figcaption {
   font: 700 11px/1.4 Inter, sans-serif; text-transform: uppercase; letter-spacing: .16em; margin: 0 0 8px; color: var(--accent-text);
@@ -141,7 +172,7 @@ kbd { background: var(--bg); color: var(--muted); border: 1px solid var(--line);
 #cueList button:hover { color: #e0564d; }
 
 main { display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 20px; min-width: 0; }
-#stage { position: relative; width: 100%; max-height: calc(100vh - 100px); aspect-ratio: 16 / 9; margin: 0 auto; background: #000; overflow: hidden; }
+#stage { position: relative; width: 100%; max-height: calc(100vh - 160px); aspect-ratio: 16 / 9; margin: 0 auto; background: #000; overflow: hidden; }
 #canvas { width: 100%; height: 100%; display: block; object-fit: contain; }
 #stage:fullscreen { max-height: none; }
 #stage.idle { cursor: none; }
@@ -174,12 +205,8 @@ input[type=color] { display: block; width: 100%; height: 34px; padding: 2px; bor
 /* ----- Modes ----- */
 body[data-mode="live"] .video-only, body[data-mode="video"] .live-only { display: none !important; }
 body[data-mode="live"] #setList, body[data-mode="live"] #setPlay { display: none; }
-.tabs { display: flex; gap: 4px; margin-top: 16px; background: var(--card); border: 1px solid var(--line); padding: 4px; border-radius: 999px; }
-.tabs button { border: 0; background: transparent; padding: 7px 8px; }
-.tabs button[aria-selected="true"] { background: var(--text); color: var(--inverse); }
-
 /* ----- Live slides ----- */
-#liveMain { justify-content: flex-start; gap: 12px; overflow: hidden; height: 100vh; }
+#liveMain { justify-content: flex-start; gap: 12px; overflow: hidden; min-height: 0; }
 .live-top { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; align-items: end; }
 .live-top figure { margin: 0; }
 .live-top canvas { width: 100%; aspect-ratio: 16 / 9; background: #000; border: 1px solid var(--line); display: block; }
@@ -222,7 +249,7 @@ body:not(.youtube) #ytHost, body:not(.youtube) .yt-only, body:not(.playing-set) 
 .yt-size { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .yt-size input { width: 110px; }
 /* In full screen the same slider shows at the bottom while the mouse moves. */
-#stageTools { display: none; position: absolute; right: 12px; bottom: 12px; z-index: 2; padding: 8px 14px; background: #000; border: 1px solid #5f5f5f; border-radius: 999px; }
+#stageTools { display: none; position: absolute; right: calc(12px + var(--safe-r)); bottom: 12px; z-index: 2; padding: 8px 14px; background: #000; border: 1px solid #5f5f5f; border-radius: 999px; }
 #stageTools .yt-size { color: #fff; }
 #stageTools .yt-size input { width: 180px; }
 #stage:fullscreen:not(.idle) #stageTools, body.presenting #stage:not(.idle) #stageTools { display: flex; gap: 16px; align-items: center; }
@@ -251,7 +278,7 @@ body.editing { grid-template-columns: 380px minmax(400px, 1fr) 1.1fr; }
 #editRows textarea { resize: none; overflow: hidden; padding: 7px 9px; font-size: 14px; line-height: 1.4; }
 @media (max-width: 1100px) {
   body.editing { grid-template-columns: 380px 1fr; }
-  #editor { position: fixed; inset: 0; z-index: 40; border: 0; }
+  #editor { position: fixed; inset: 0; z-index: 40; border: 0; padding: env(safe-area-inset-top) calc(20px + var(--safe-r)) calc(20px + env(safe-area-inset-bottom)) calc(20px + var(--safe-l)); }
 }
 
 /* ----- Corrections to review ----- */
@@ -278,16 +305,12 @@ a { color: var(--accent-text); }
 label.field { display: block; font-size: 13px; color: var(--muted); margin: 8px 0; }
 label.field select, label.field input, label.field textarea { margin-top: 4px; }
 .muted.warn { color: var(--accent-text); }
-#panel header { position: relative; }
-.install { margin-top: 12px; }
-#themeToggle { position: absolute; top: 4px; right: 0; width: auto; padding: 4px 10px; font-size: 12px; }
-
 /* ----- Full screen on iPhones: fill the window ----- */
 body.presenting { overflow: hidden; }
-body.presenting #panel { display: none !important; }
+body.presenting :is(#panel, #appbar) { display: none !important; }
 body.presenting main { position: static !important; }
 body.presenting #stage { position: fixed; inset: 0; z-index: 50; width: auto; max-height: none; aspect-ratio: auto !important; }
-#presentClose { position: absolute; left: 12px; bottom: 12px; z-index: 2; width: auto; background: #000; }
+#presentClose { position: absolute; left: calc(12px + var(--safe-l)); bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 2; width: auto; background: #000; }
 
 /* ----- Phone: preview on top, steps below ----- */
 @media (max-width: 860px) {
@@ -295,7 +318,14 @@ body.presenting #stage { position: fixed; inset: 0; z-index: 50; width: auto; ma
   body { display: flex; flex-direction: column; min-height: 100vh; font-size: 16px; }
   #panel { display: contents; }
   #panel > * { order: 2; margin-left: 16px; margin-right: 16px; }
-  #panel > header { order: 0; margin-top: 16px; }
+  html[data-size="s"] #panel > * { zoom: .9375; }
+  html[data-size="l"] #panel > * { zoom: 1.125; }
+  html[data-size="xl"] #panel > * { zoom: 1.25; }
+  #appbar { order: 0; padding: 6px 8px; }
+  #appbar h1 { font-size: 15px; }
+  .views, .apps-pill { display: none; }
+  .menu-pill, .phone-only { display: block; }
+  .drop { right: 8px; }
   #panel > .extra { margin-bottom: 24px; }
   main { order: 1; padding: 12px 16px; justify-content: flex-start; background: var(--bg); }
   body:not(.youtube) #videoMain { position: sticky; top: 0; z-index: 2; }
