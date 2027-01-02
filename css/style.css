@@ -56,6 +56,11 @@ body {
 .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; min-width: 0; }
 .brand img { border-radius: 50%; flex: none; }
 
+/* Phones with rounded corners, notches or a side status column: keep everything clear of them.
+   The two sides can differ. */
+:root { --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); }
+body { padding: env(safe-area-inset-top) var(--safe-r) env(safe-area-inset-bottom) var(--safe-l); }
+
 /* ----- The header shared by all back2church apps ----- */
 #appbar { grid-column: 1 / -1; position: relative; z-index: 30; display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
 #appbar h1 { font-size: 16px; font-weight: 800; line-height: 1.2; margin: 0; }
@@ -65,7 +70,7 @@ body {
 .pill-btn { width: auto; flex: none; min-height: 44px; padding: 0 16px; border-color: var(--line); font-weight: 700; }
 .pill-btn[aria-expanded="true"] { border-color: var(--accent); }
 .menu-pill, .phone-only { display: none; }
-.drop { position: absolute; top: 100%; right: 16px; width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 80px); overflow-y: auto; padding: 4px 16px 12px; background: var(--card); border: 1px solid var(--line); }
+.drop { position: absolute; top: 100%; right: 16px; width: min(320px, calc(100vw - 16px - var(--safe-l) - var(--safe-r))); max-height: calc(100vh - 80px); overflow-y: auto; padding: 4px 16px 12px; background: var(--card); border: 1px solid var(--line); }
 .drop h2 { font: 700 11px/1.4 Inter, sans-serif; text-transform: uppercase; letter-spacing: .16em; color: var(--accent-text); margin: 14px 0 4px; }
 .drop .drop-row { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 52px; padding: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--text); text-align: left; text-decoration: none; font-size: 15px; font-weight: 500; }
 .drop .drop-row:last-of-type { border-bottom: 0; }
@@ -244,7 +249,7 @@ body:not(.youtube) #ytHost, body:not(.youtube) .yt-only, body:not(.playing-set) 
 .yt-size { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .yt-size input { width: 110px; }
 /* In full screen the same slider shows at the bottom while the mouse moves. */
-#stageTools { display: none; position: absolute; right: 12px; bottom: 12px; z-index: 2; padding: 8px 14px; background: #000; border: 1px solid #5f5f5f; border-radius: 999px; }
+#stageTools { display: none; position: absolute; right: calc(12px + var(--safe-r)); bottom: 12px; z-index: 2; padding: 8px 14px; background: #000; border: 1px solid #5f5f5f; border-radius: 999px; }
 #stageTools .yt-size { color: #fff; }
 #stageTools .yt-size input { width: 180px; }
 #stage:fullscreen:not(.idle) #stageTools, body.presenting #stage:not(.idle) #stageTools { display: flex; gap: 16px; align-items: center; }
@@ -273,7 +278,7 @@ body.editing { grid-template-columns: 380px minmax(400px, 1fr) 1.1fr; }
 #editRows textarea { resize: none; overflow: hidden; padding: 7px 9px; font-size: 14px; line-height: 1.4; }
 @media (max-width: 1100px) {
   body.editing { grid-template-columns: 380px 1fr; }
-  #editor { position: fixed; inset: 0; z-index: 40; border: 0; }
+  #editor { position: fixed; inset: 0; z-index: 40; border: 0; padding: env(safe-area-inset-top) calc(20px + var(--safe-r)) calc(20px + env(safe-area-inset-bottom)) calc(20px + var(--safe-l)); }
 }
 
 /* ----- Corrections to review ----- */
@@ -305,7 +310,7 @@ body.presenting { overflow: hidden; }
 body.presenting :is(#panel, #appbar) { display: none !important; }
 body.presenting main { position: static !important; }
 body.presenting #stage { position: fixed; inset: 0; z-index: 50; width: auto; max-height: none; aspect-ratio: auto !important; }
-#presentClose { position: absolute; left: 12px; bottom: 12px; z-index: 2; width: auto; background: #000; }
+#presentClose { position: absolute; left: calc(12px + var(--safe-l)); bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 2; width: auto; background: #000; }
 
 /* ----- Phone: preview on top, steps below ----- */
 @media (max-width: 860px) {
